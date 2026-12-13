@@ -1,6 +1,7 @@
 # Built binaries.
 /c/secure-pq-chat-c
 /c/tailcat-c
+/c/derp-fixture
 
 # Nix build output.
 /result

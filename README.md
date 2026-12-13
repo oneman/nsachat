@@ -115,9 +115,11 @@ Creates a `0600` 32-byte Ed25519 seed file at `<path>` (refuses to overwrite) an
 # Native C17 strict build & fail-closed checks
 make -C c OPENSSL_PREFIX="$(brew --prefix openssl@3)" SODIUM_PREFIX="$(brew --prefix libsodium)" JSONC_PREFIX="$(brew --prefix json-c)"
 python3 c/test.py ./c/secure-pq-chat-c "$(brew --prefix openssl@3)/bin/openssl"
-```
 
-`tests/relay_matrix.py DERP_FIXTURE HOST_BIN JOIN_BIN` runs the multi-peer relay matrix against a loopback DERP v2 fixture. The fixture used to be a Go program and was removed with the Go edition, so this test needs a non-Go DERP fixture before it can run again.
+# Multi-peer relay matrix against a loopback DERP v2 test relay
+make -C c derp-fixture OPENSSL_PREFIX="$(brew --prefix openssl@3)" SODIUM_PREFIX="$(brew --prefix libsodium)" JSONC_PREFIX="$(brew --prefix json-c)"
+OPENSSL="$(brew --prefix openssl@3)/bin/openssl" python3 tests/relay_matrix.py ./c/derp-fixture ./c/secure-pq-chat-c ./c/secure-pq-chat-c
+```
 
 ## Protocol & Trust Model
 
