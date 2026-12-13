@@ -39,7 +39,7 @@ enum { C_WHITE, C_BLACK, C_NAVY, C_GREEN, C_RED, C_MAROON, C_PURPLE, C_ORANGE,
 #define PROMPT_MAX 512u
 
 typedef struct { int x, y, w, h; } rect;
-typedef struct { uint32_t cp; uint32_t rgb; uint8_t bold; } gcell;
+typedef struct { uint32_t cp; uint32_t rgb; } gcell;
 typedef struct { size_t line, start, end, indent; int gap; } vrow;
 
 enum {
@@ -228,7 +228,7 @@ static const uint8_t *glyph_rows(uint32_t cp) {
 }
 
 /* Draws one character cell at (x, y) (top-left). Unknown code points become U+FFFD. */
-static void draw_glyph(tc_gui *g, int x, int y, uint32_t cp, uint32_t rgb, int bold) {
+static void draw_glyph(tc_gui *g, int x, int y, uint32_t cp, uint32_t rgb) {
     if (cp == ' ') return;
     const uint8_t *rows = glyph_rows(cp);
     if (!rows) rows = glyph_rows(0xfffdu);
@@ -236,7 +236,6 @@ static void draw_glyph(tc_gui *g, int x, int y, uint32_t cp, uint32_t rgb, int b
     int s = g->scale;
     for (int r = 0; r < TC_FONT_H; r++) {
         uint8_t bits = rows[r];
-        if (bold) bits = (uint8_t)(bits | (bits >> 1));
         for (int c = 0; c < TC_FONT_W; c++) {
             if (bits & (0x80u >> c)) fill(g, x + c * s, y + r * s, s, s, rgb);
         }
@@ -244,13 +243,13 @@ static void draw_glyph(tc_gui *g, int x, int y, uint32_t cp, uint32_t rgb, int b
 }
 
 /* Draws UTF-8 text clipped to max_cols cells; returns the number of cells drawn. */
-static int draw_text(tc_gui *g, int x, int y, const char *s, uint32_t rgb, int bold, int max_cols) {
+static int draw_text(tc_gui *g, int x, int y, const char *s, uint32_t rgb, int max_cols) {
     size_t n = strlen(s), i = 0;
     int col = 0;
     while (i < n && col < max_cols) {
         uint32_t cp;
         i += utf8_decode(s, n, i, &cp);
-        draw_glyph(g, x + col * g->cw, y, cp, rgb, bold);
+        draw_glyph(g, x + col * g->cw, y, cp, rgb);
         col++;
     }
     return col;
@@ -504,12 +503,12 @@ static uint32_t nick_rgb(const char *nick) {
     return k_pal[pal[h % 9u]];
 }
 
-static size_t put_cells(gcell *out, size_t pos, size_t cap, const char *s, uint32_t rgb, uint8_t bold) {
+static size_t put_cells(gcell *out, size_t pos, size_t cap, const char *s, uint32_t rgb) {
     size_t n = strlen(s), i = 0;
     while (i < n && pos < cap) {
         uint32_t cp;
         i += utf8_decode(s, n, i, &cp);
-        out[pos].cp = cp; out[pos].rgb = rgb; out[pos].bold = bold;
+        out[pos].cp = cp; out[pos].rgb = rgb;
         pos++;
     }
     return pos;
@@ -527,24 +526,24 @@ static size_t line_cells(const tc_tui_line *ln, gcell *out, size_t *indent, int 
     *nowrap = 0;
     if (strcmp(ln->nick, "*!") == 0) {
         *nowrap = 1;
-        return put_cells(out, 0, CHAT_MAXC, ln->text, k_pal[ln->stamp == 0 || ln->stamp == 5 ? C_NAVY : C_BLUE], 1);
+        return put_cells(out, 0, CHAT_MAXC, ln->text, k_pal[ln->stamp == 0 || ln->stamp == 5 ? C_NAVY : C_BLUE]);
     }
     time_t tt = (ln->stamp > 0) ? (time_t)ln->stamp : time(NULL);
     struct tm tmv;
     if (!localtime_r(&tt, &tmv)) memset(&tmv, 0, sizeof(tmv));
     char ts[16];
     (void)snprintf(ts, sizeof(ts), "[%02d:%02d] ", tmv.tm_hour, tmv.tm_min);
-    pos = put_cells(out, pos, CHAT_MAXC, ts, k_pal[C_GREY], 0);
+    pos = put_cells(out, pos, CHAT_MAXC, ts, k_pal[C_GREY]);
     *indent = pos;
     if (strcmp(ln->nick, "*") == 0) {
         uint32_t c = k_pal[sys_is_alert(ln->text) ? C_RED : C_GREEN];
-        pos = put_cells(out, pos, CHAT_MAXC, "* ", c, 0);
-        return put_cells(out, pos, CHAT_MAXC, ln->text, c, 0);
+        pos = put_cells(out, pos, CHAT_MAXC, "* ", c);
+        return put_cells(out, pos, CHAT_MAXC, ln->text, c);
     }
-    pos = put_cells(out, pos, CHAT_MAXC, "<", k_pal[C_BLACK], 0);
-    pos = put_cells(out, pos, CHAT_MAXC, ln->nick, nick_rgb(ln->nick), 1);
-    pos = put_cells(out, pos, CHAT_MAXC, "> ", k_pal[C_BLACK], 0);
-    return put_cells(out, pos, CHAT_MAXC, ln->text, k_pal[C_BLACK], 0);
+    pos = put_cells(out, pos, CHAT_MAXC, "<", k_pal[C_BLACK]);
+    pos = put_cells(out, pos, CHAT_MAXC, ln->nick, nick_rgb(ln->nick));
+    pos = put_cells(out, pos, CHAT_MAXC, "> ", k_pal[C_BLACK]);
+    return put_cells(out, pos, CHAT_MAXC, ln->text, k_pal[C_BLACK]);
 }
 
 static void add_row(tc_gui *g, size_t line, size_t start, size_t end, size_t indent, int gap) {
@@ -656,7 +655,7 @@ static void paint_menubar(tc_gui *g, tc_client_ui *ui) {
         g->menu_x[i] = (size_t)x;
         if (g->menu_open == (int)i) fill(g, x, 2 * s, tw, g->r_menu.h - 4 * s, RGB_SELBG);
         draw_text(g, x + g->cw, ty, k_menus[i].title,
-                  g->menu_open == (int)i ? RGB_LIGHT : 0, 0, 32);
+                  g->menu_open == (int)i ? RGB_LIGHT : 0, 32);
         x += tw;
     }
     g->menu_x[NMENUS] = (size_t)x;
@@ -671,9 +670,9 @@ static void paint_menubar(tc_gui *g, tc_client_ui *ui) {
     int rc = text_cols(right) + text_cols(mode) + 10;
     int rx = g->w - rc * g->cw - 4 * s;
     if (rx > x + g->cw) {
-        int col = draw_text(g, rx, ty, right, 0, 1, 64);
-        col += draw_text(g, rx + col * g->cw, ty, mode, mc, 1, 16);
-        draw_text(g, rx + (col + 1) * g->cw, ty, "E2EE-PQ", k_pal[C_NAVY], 0, 16);
+        int col = draw_text(g, rx, ty, right, 0, 64);
+        col += draw_text(g, rx + col * g->cw, ty, mode, mc, 16);
+        draw_text(g, rx + (col + 1) * g->cw, ty, "E2EE-PQ", k_pal[C_NAVY], 16);
     }
 }
 
@@ -686,7 +685,7 @@ static void paint_list(tc_gui *g, tc_client_ui *ui) {
     int x = r.x + 3 * s, y = r.y + 3 * s, cols = (r.w - 6 * s) / g->cw;
     if (!ui || !ui->active) {
         fill(g, r.x + 2 * s, y, r.w - 4 * s, g->lh, RGB_SELBG);
-        draw_text(g, x + g->cw, y + s, "Status", RGB_LIGHT, 1, cols - 1);
+        draw_text(g, x + g->cw, y + s, "Status", RGB_LIGHT, cols - 1);
         return;
     }
     for (size_t i = 0; i < TC_MAX_TABS; i++) {
@@ -708,7 +707,7 @@ static void paint_list(tc_gui *g, tc_client_ui *ui) {
             fill(g, r.x + 2 * s, y, r.w - 4 * s, g->lh, RGB_SELBG);
             fg = RGB_LIGHT;
         }
-        draw_text(g, x + g->cw, y + s, label, fg, tab->unread || i == ui->cur_tab, cols - 1);
+        draw_text(g, x + g->cw, y + s, label, fg, cols - 1);
         y += g->lh;
     }
 }
@@ -724,7 +723,7 @@ static void paint_nicks(tc_gui *g, tc_client_ui *ui) {
     int x = r.x + 3 * s, y = r.y + 3 * s, cols = (r.w - 6 * s) / g->cw;
     const tc_tui_tab *tab = &ui->tabs[ui->cur_tab];
     sort_peers(g, ui);
-    draw_text(g, x + 2 * g->cw, y + s, ui->nick, 0, 1, cols - 2);
+    draw_text(g, x + 2 * g->cw, y + s, ui->nick, 0, cols - 2);
     y += g->lh;
     for (size_t k = 0; k < g->peer_n; k++) {
         if (y + g->lh > r.y + r.h - 4 * g->lh) break;
@@ -737,7 +736,7 @@ static void paint_nicks(tc_gui *g, tc_client_ui *ui) {
         int sel = g->has_sel_peer && memcmp(g->sel_peer, p->id, TC_PEER_ID_LEN) == 0;
         if (sel) fill(g, r.x + 2 * s, y, r.w - 4 * s, g->lh, RGB_SELBG);
         char mk[2] = { marks[rank], 0 };
-        draw_text(g, x, y + s, mk, sel ? RGB_LIGHT : k_pal[mcol[rank]], 1, 1);
+        draw_text(g, x, y + s, mk, sel ? RGB_LIGHT : k_pal[mcol[rank]], 1);
         char label[64];
         const char *dm = "";
         if (p->dm_state == TC_DM_ACTIVE) dm = " [PQ]";
@@ -746,15 +745,15 @@ static void paint_nicks(tc_gui *g, tc_client_ui *ui) {
         if (rank >= 2) (void)snprintf(label, sizeof(label), "%s%s", p->short_id, dm);
         else (void)snprintf(label, sizeof(label), "%s%s", peer_label(p), dm);
         uint32_t fg = sel ? RGB_LIGHT : (here ? 0 : k_pal[C_GREY]);
-        draw_text(g, x + 2 * g->cw, y + s, label, fg, 0, cols - 2);
+        draw_text(g, x + 2 * g->cw, y + s, label, fg, cols - 2);
         y += g->lh;
     }
     /* Legend for the trust markers. */
     int ly = r.y + r.h - 3 * g->lh - 3 * s;
     if (ly > y) {
-        draw_text(g, x, ly + s, "+ verified", k_pal[C_GREEN], 0, cols);
-        draw_text(g, x, ly + g->lh + s, "% room member", k_pal[C_BLUE], 0, cols);
-        draw_text(g, x, ly + 2 * g->lh + s, "? unverified", k_pal[C_RED], 0, cols);
+        draw_text(g, x, ly + s, "+ verified", k_pal[C_GREEN], cols);
+        draw_text(g, x, ly + g->lh + s, "% room member", k_pal[C_BLUE], cols);
+        draw_text(g, x, ly + 2 * g->lh + s, "? unverified", k_pal[C_RED], cols);
     }
 }
 
@@ -784,7 +783,7 @@ static void paint_header(tc_gui *g, tc_client_ui *ui) {
                            ui->has_room_key ? "E2EE sender keys, room-key mode" : "E2EE sender keys, manual /verify mode");
         }
     }
-    draw_text(g, r.x + 3 * s, r.y + 3 * s, txt, RGB_LIGHT, 1, (r.w - 6 * s) / g->cw);
+    draw_text(g, r.x + 3 * s, r.y + 3 * s, txt, RGB_LIGHT, (r.w - 6 * s) / g->cw);
 }
 
 static void paint_chat(tc_gui *g, tc_client_ui *ui) {
@@ -814,7 +813,7 @@ static void paint_chat(tc_gui *g, tc_client_ui *ui) {
                 fill(g, x, y, g->cw, g->lh, RGB_SELBG);
                 fg = RGB_LIGHT;
             }
-            draw_glyph(g, x, y + s, cells[k].cp, fg, cells[k].bold);
+            draw_glyph(g, x, y + s, cells[k].cp, fg);
         }
     }
     if (g->scroll > 0) {
@@ -823,7 +822,7 @@ static void paint_chat(tc_gui *g, tc_client_ui *ui) {
         int w = text_cols(more) * g->cw;
         int x = r.x + r.w - w - 4 * s, y = r.y + r.h - g->lh - 3 * s;
         fill(g, x, y, w, g->lh, k_pal[C_YELLOW]);
-        draw_text(g, x, y + s, more, 0, 0, 48);
+        draw_text(g, x, y + s, more, 0, 48);
     }
 }
 
@@ -839,14 +838,14 @@ static void paint_edit(tc_gui *g, tc_client_ui *ui) {
     size_t len = 0, cur = 0;
     int hidden = 0;
     if (g->prompting) {
-        int lc = draw_text(g, x, y, g->plabel, k_pal[C_NAVY], 1, cols);
+        int lc = draw_text(g, x, y, g->plabel, k_pal[C_NAVY], cols);
         x += (lc + 1) * g->cw;
         cols -= lc + 1;
         buf = g->pbuf; len = g->plen; cur = g->pcur; hidden = g->phidden;
     } else if (ui && ui->active) {
         buf = ui->input; len = ui->inlen; cur = ui->cursor;
     } else {
-        draw_text(g, x, y, "connecting...", k_pal[C_GREY], 0, cols);
+        draw_text(g, x, y, "connecting...", k_pal[C_GREY], cols);
         return;
     }
     if (cols < 2) return;
@@ -868,7 +867,7 @@ static void paint_edit(tc_gui *g, tc_client_ui *ui) {
         uint32_t cp;
         i += utf8_decode(buf, len, i, &cp);
         if (cell++ < g->edit_view) continue;
-        draw_glyph(g, x + col * g->cw, y, hidden ? '*' : cp, 0, 0);
+        draw_glyph(g, x + col * g->cw, y, hidden ? '*' : cp, 0);
         col++;
     }
     int cx = x + (int)(cur_cell - g->edit_view) * g->cw;
@@ -952,10 +951,10 @@ static void paint_menu(tc_gui *g) {
                       ((notify == TC_NOTIFY_AUTO && strcmp(it->arg, "/notify auto") == 0) ||
                        (notify == TC_NOTIFY_ALWAYS && strcmp(it->arg, "/notify always") == 0) ||
                        (notify == TC_NOTIFY_OFF && strcmp(it->arg, "/notify off") == 0));
-        if (checked) draw_glyph(g, r.x + 2 * s + g->cw / 2, y + 2 * s, 0x25cfu, fg, 0);
-        draw_text(g, r.x + 2 * s + 2 * g->cw, y + 2 * s, it->label, fg, 0, 40);
+        if (checked) draw_glyph(g, r.x + 2 * s + g->cw / 2, y + 2 * s, 0x25cfu, fg);
+        draw_text(g, r.x + 2 * s + 2 * g->cw, y + 2 * s, it->label, fg, 40);
         int kc = text_cols(it->key);
-        draw_text(g, r.x + r.w - (kc + 1) * g->cw - 2 * s, y + 2 * s, it->key, fg, 0, 20);
+        draw_text(g, r.x + r.w - (kc + 1) * g->cw - 2 * s, y + 2 * s, it->key, fg, 20);
         y += g->lh + 2 * s;
     }
 }
