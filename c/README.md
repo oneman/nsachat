@@ -1,6 +1,6 @@
 # secure-pq-chat (C17 edition)
 
-Standalone native C17 implementation of the Tailcat v4 protocol ([RELAY-V4.md](../RELAY-V4.md)), 100% wire-compatible with the Go edition. No Go helper is required.
+Standalone native C17 implementation of the Tailcat v4 protocol ([RELAY-V4.md](../RELAY-V4.md)).
 
 ## Build
 

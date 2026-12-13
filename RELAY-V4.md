@@ -1,6 +1,6 @@
 # Tailcat v4 Protocol & Trust Model (`tc4.`)
 
-Tailcat v4 is a minimal, auditable, zero-disk-history, post-quantum peer-to-peer terminal chat protocol implemented in wire-compatible **Go** and **native C17**.
+Tailcat v4 is a minimal, auditable, zero-disk-history, post-quantum peer-to-peer terminal chat protocol implemented in **native C17**.
 
 ## 1. Security Goals & Trust Model
 
@@ -32,7 +32,7 @@ Because the host is untrusted for confidentiality and nickname privacy, a malici
 
 ### Honest Cryptographic Boundaries
 - **Post-quantum confidentiality**: Protected by **two independent hybrid PQ layers** — outer TLS 1.3 (`X25519MLKEM768`) and inner E2EE (`X25519 + ML-KEM-768` + ratcheted AES-256-GCM). Harvest-now-decrypt-later is defeated at both the relay and the host; once P2P UDP punches through, DERP does not even see the outer ciphertext.
-- **Live session authentication**: Uses Ed25519 signatures (the reviewed signature primitive shared by Go stdlib and OpenSSL 3.5 with zero external dependencies) plus 64-bit hybrid-PQ-bound SAS comparison (and optional 256-bit shared server-key HMAC-SHA256 proofs for group channels).
+- **Live session authentication**: Uses Ed25519 signatures (the reviewed signature primitive provided by OpenSSL 3.5 with zero external dependencies) plus 64-bit hybrid-PQ-bound SAS comparison (and optional 256-bit shared server-key HMAC-SHA256 proofs for group channels).
 - **Channel IDs**:
   - Classic mode: `SHA-256("tc4-chan\x00" || lowercase(name))[0:16]`.
   - Server-key mode: `chan_key = HMAC-SHA256(server_key, "tc4-chan-key\x01")`, `chan_id = HMAC-SHA256(chan_key, "tc4-chan\x00" || lowercase(name))[0:16]` — prevents the blind host from dictionary-guessing `#general`, `#ops`, etc.
