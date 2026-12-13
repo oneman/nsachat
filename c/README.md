@@ -18,12 +18,19 @@ make OPENSSL_PREFIX="$(brew --prefix openssl@3)" \
 
 All C sources compile warning-free under `-std=c17 -Wall -Wextra -Wconversion -Werror`, disable core dumps (`RLIMIT_CORE=0`), strip `SSLKEYLOGFILE`, zeroize sensitive buffers (`OPENSSL_cleanse` / `sodium_memzero`), and never write chat history to disk.
 
+Optional X11 desktop client (adds a libxcb dependency to that binary only):
+
+```sh
+make gui   # -> secure-pq-chat-gui (terminal commands still work: secure-pq-chat-gui join ...)
+```
+
 ## Usage
 
 ```sh
 ./secure-pq-chat-c host
 ./secure-pq-chat-c join --nick bob
 ./secure-pq-chat-c keygen-id bob.id
+./secure-pq-chat-gui [--scale 2] [join options]
 ```
 
 ## Local Verification

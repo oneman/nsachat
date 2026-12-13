@@ -47,11 +47,37 @@ Enter a room join password (at least 16 bytes, hidden prompt) and share the prin
 
 ### Join a Room
 
+(Or use the optional desktop GUI: see [Desktop GUI](#desktop-gui-optional-x11).)
+
 ```sh
 ./c/secure-pq-chat-c join --nick alice
 ```
 
 *(Optional preverified identities: run `keygen-id alice.id`, share the printed 64-char hex Ed25519 public key out-of-band, and pass `--identity-file alice.id --trusted-peers peers.txt` with `0600` permissions.)*
+
+## Desktop GUI (optional, X11)
+
+An mIRC-style desktop client lives in the same source tree. It is drawn with raw **libxcb** and an embedded public-domain **misc-fixed 8x13 bitmap font**, and it reuses the exact same protocol, trust gates and command parser as the terminal client (it only renders the in-memory UI state and feeds keys into the same line editor).
+
+```sh
+make -C c gui            # needs libxcb (Debian/Ubuntu: libxcb1-dev); builds c/secure-pq-chat-gui
+./c/secure-pq-chat-gui   # prompts for nick, invite, room key and password inside the window
+./c/secure-pq-chat-gui gui --nick alice --invite-file invite.txt --scale 2   # any `join` option works
+```
+
+```text
++ File Room Peer View Help ------------------------------- alice  P2P E2EE-PQ +
+| #general  | #general [3 here] E2EE sender keys, room-key mode | alice       |
+| #ops      | [12:00] <bob> hi                                  | + bob [PQ]  |
+| @bob [PQ] | [12:01] * peer #a1b2 connected [UNVERIFIED] ...   | ? #a1b2     |
+| [input line: text, /commands, pasted invites and SAS codes]                 |
+```
+
+- **Left**: open tabs (channels and `@dm`s; red = unread). Click to switch.
+- **Right**: peers with trust markers (`+` verified, `%` room member, `?` unverified). Double-click a peer to `/dm` it, `/accept` its DM request, or (if unverified) show its SAS and pre-fill `/verify`. Right-click for Show SAS / Verify / DM / Accept / Decline.
+- **Menus**: File (show / copy invite, quit), Room (join, part, close tab, list channels / peers), Peer, View (tabs, zoom, notify mode), Help.
+- **Input line**: every in-chat command below works unchanged. Paste with Ctrl+V or middle-click; drag over chat text to copy it; PgUp/PgDn or the wheel scroll; Ctrl+=/Ctrl+- zoom; Ctrl+Q quits (Ctrl+C copies instead of quitting).
+- Notifications ring the bell, set the window urgency hint and show `(N) secure-pq-chat` in the title; never nicks or plaintext. Setup messages printed to stderr are mirrored into the status pane. The `host` router and `keygen-id` remain command-line only.
 
 ## In-Chat Commands & Shortcuts
 

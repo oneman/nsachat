@@ -128,7 +128,7 @@ int main(void) {
     tc_client_ui *ui = calloc(1, sizeof(*ui));
     assert(ui != NULL);
     uint8_t my_id[TC_PEER_ID_LEN] = {1,2,3,4,5,6,7,8};
-    tc_ui_init(ui, "alice", my_id, NULL, NULL, NULL, NULL, NULL, NULL);
+    tc_ui_init(ui, "alice", my_id, NULL, NULL, NULL, NULL, NULL, NULL, 0);
     if (getenv("TC_TEST_TTY") != NULL) {
         assert(ui->active == 1 && ui->tabs[0].count == 6u);
         tc_ui_cleanup(ui);
@@ -274,8 +274,8 @@ int main(void) {
         tc_client_ui *ub = calloc(1, sizeof(*ub));
         assert(qa && qb && ua && ub);
 
-        tc_ui_init(ua, "alice", pid_a, &id_a, &tp_a, NULL, NULL, test_send_cb, qa);
-        tc_ui_init(ub, "bob", pid_b, &id_b, &tp_b, NULL, NULL, test_send_cb, qb);
+        tc_ui_init(ua, "alice", pid_a, &id_a, &tp_a, NULL, NULL, test_send_cb, qa, 0);
+        tc_ui_init(ub, "bob", pid_b, &id_b, &tp_b, NULL, NULL, test_send_cb, qb, 0);
 
         uint8_t jb[TC_PEER_ID_LEN + TC_PREKEY_BUNDLE_LEN];
         uint8_t ja[TC_PEER_ID_LEN + TC_PREKEY_BUNDLE_LEN];
