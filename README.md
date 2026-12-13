@@ -1,6 +1,6 @@
 # secure-pq-chat (Tailcat v4)
 
-Minimal, auditable **post-quantum peer-to-peer terminal chat** with wire-compatible **Go** and standalone **native C17** implementations. No accounts, no central control plane, no disk history, and no open firewall ports.
+Minimal, auditable **post-quantum peer-to-peer terminal chat** implemented in standalone **native C17**. No accounts, no central control plane, no disk history, and no open firewall ports.
 
 Originally forked from [tailscale/tailcat](https://github.com/tailscale/tailcat), `secure-pq-chat` v4 strips out legacy transports and host history in favor of a compact, blind-router architecture with **double-layer post-quantum encryption** for both **multi-party channels** and **direct messages**.
 
@@ -18,19 +18,13 @@ Originally forked from [tailscale/tailcat](https://github.com/tailscale/tailcat)
 - **Separate DM Consent**: Explicit `/dm <nick>` + `/accept` or `/decline` consent is required before any DM text is exchanged, strictly separate from peer verification.
 - **Direct-by-Default P2P with Encrypted Relay Fallback**: Bootstraps over verified HTTPS DERP relays and upgrades automatically to direct dual-stack IPv4/IPv6 UDP via STUN (so DERP sees zero chat traffic once direct UDP is active). P2P candidates travel inside inner PQ-TLS, UDP probes use per-peer TLS 1.3 exporter keys, local LAN interfaces are not scraped by default, and raw peer IPs are never printed.
 - **Minimal PII**: `--nick` is required (or prompted interactively on a TTY) with **no OS username lookup**.
-- **Wire-Compatible Go & Native C17**: Both editions share 100% protocol compatibility ([RELAY-V4.md](RELAY-V4.md)).
+- **Native C17**: A single standalone C implementation of the v4 protocol ([RELAY-V4.md](RELAY-V4.md)).
 
 ## Quick Start
 
 ### Build
 
-**Go edition** (Go 1.24+ — only 3 direct `golang.org/x/*` dependencies):
-
-```sh
-go build -o secure-pq-chat ./go
-```
-
-**Native C17 edition** (OpenSSL 3.5+, libsodium, json-c, libcurl — see [c/README.md](c/README.md)):
+Native C17 (OpenSSL 3.5+, libsodium, json-c, libcurl — see [c/README.md](c/README.md)):
 
 ```sh
 # Linux / pkg-config
@@ -46,8 +40,6 @@ make -C c \
 ### Host a Room (Headless Blind Router)
 
 ```sh
-./secure-pq-chat host
-# or:
 ./c/secure-pq-chat-c host
 ```
 
@@ -56,9 +48,7 @@ Enter a room join password (at least 16 bytes, hidden prompt) and share the prin
 ### Join a Room
 
 ```sh
-./secure-pq-chat join --nick alice
-# or:
-./c/secure-pq-chat-c join --nick bob
+./c/secure-pq-chat-c join --nick alice
 ```
 
 *(Optional preverified identities: run `keygen-id alice.id`, share the printed 64-char hex Ed25519 public key out-of-band, and pass `--identity-file alice.id --trusted-peers peers.txt` with `0600` permissions.)*
@@ -122,20 +112,13 @@ Creates a `0600` 32-byte Ed25519 seed file at `<path>` (refuses to overwrite) an
 ## Testing & Verification
 
 ```sh
-# Go unit & race tests
-go vet ./...
-go test -race ./...
-go build -o /tmp/v4-go ./go
-go build -o /tmp/v4-fixture ./tests/derpfixture
-
 # Native C17 strict build & fail-closed checks
 make -C c OPENSSL_PREFIX="$(brew --prefix openssl@3)" SODIUM_PREFIX="$(brew --prefix libsodium)" JSONC_PREFIX="$(brew --prefix json-c)"
 python3 c/test.py ./c/secure-pq-chat-c "$(brew --prefix openssl@3)/bin/openssl"
 
-# Cross-implementation C <-> Go interoperability matrix
-python3 tests/relay_matrix.py /tmp/v4-fixture ./c/secure-pq-chat-c /tmp/v4-go
-python3 tests/relay_matrix.py /tmp/v4-fixture /tmp/v4-go ./c/secure-pq-chat-c
-rm -f /tmp/v4-go /tmp/v4-fixture
+# Multi-peer relay matrix against a loopback DERP v2 test relay
+make -C c derp-fixture OPENSSL_PREFIX="$(brew --prefix openssl@3)" SODIUM_PREFIX="$(brew --prefix libsodium)" JSONC_PREFIX="$(brew --prefix json-c)"
+OPENSSL="$(brew --prefix openssl@3)/bin/openssl" python3 tests/relay_matrix.py ./c/derp-fixture ./c/secure-pq-chat-c ./c/secure-pq-chat-c
 ```
 
 ## Protocol & Trust Model

@@ -37,6 +37,10 @@ HEADERS = tui.h e2ee.h secret.h session.h relay_derp.h relay_invite.h relay_map.
 secure-pq-chat-c: $(SOURCES) $(HEADERS)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -pthread -o $@ $(SOURCES) $(OPENSSL_LIBS) $(SODIUM_LIBS) $(JSONC_LIBS) $(CURL_LIBS)
 
+# Loopback DERP v2 relay used only by tests/relay_matrix.py.
+derp-fixture: ../tests/derpfixture/derp_fixture.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -pthread -o $@ $< $(OPENSSL_LIBS) $(SODIUM_LIBS)
+
 .PHONY: clean
 clean:
-	rm -f secure-pq-chat-c
+	rm -f secure-pq-chat-c derp-fixture
