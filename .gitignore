@@ -2,6 +2,7 @@
 /c/secure-pq-chat-c
 /c/tailcat-c
 /c/derp-fixture
+/c/secure-pq-chat-gui
 
 # Nix build output.
 /result
