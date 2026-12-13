@@ -91,7 +91,7 @@ or on startup: `join --channel agent --channel-password-file agent.pass` (a `060
 
 ## Desktop GUI (optional, X11)
 
-An mIRC-style desktop client lives in the same source tree. It is drawn with raw **libxcb** and an embedded public-domain **misc-fixed 8x13 bitmap font**, and it reuses the exact same protocol, trust gates and command parser as the terminal client (it only renders the in-memory UI state and feeds keys into the same line editor).
+An mIRC-style desktop client lives in the same source tree. It is drawn with raw **libxcb** and an embedded **8x12 pixel font** for ASCII (with the public-domain misc-fixed glyphs as the fallback for other characters), and it reuses the exact same protocol, trust gates and command parser as the terminal client (it only renders the in-memory UI state and feeds keys into the same line editor).
 
 ```sh
 make -C c gui            # needs libxcb (Debian/Ubuntu: libxcb1-dev); builds c/secure-pq-chat-gui
