@@ -1242,7 +1242,7 @@ static void run_action(tc_gui *g, const menu_item *it) {
     case A_ZOOM_OUT: do_zoom(g, -1); break;
     case A_KEYS: ui_sys(g, k_keys_help); break;
     case A_ABOUT:
-        ui_sys(g, "secure-pq-chat GUI: raw XCB + public-domain misc-fixed 8x13 bitmap font. "
+        ui_sys(g, "secure-pq-chat GUI: raw XCB + embedded 8x12 pixel font (misc-fixed fallback beyond ASCII). "
                   "Same E2EE core as the terminal client: X25519+ML-KEM-768, AES-256-GCM sender keys, no disk history.");
         break;
     default: break;
