@@ -95,22 +95,22 @@ An mIRC-style desktop client lives in the same source tree. It is drawn with raw
 
 ```sh
 make -C c gui            # needs libxcb (Debian/Ubuntu: libxcb1-dev); builds c/secure-pq-chat-gui
-./c/secure-pq-chat-gui   # prompts for nick, invite, room key and password inside the window
+./c/secure-pq-chat-gui   # prompts for nick, invite, server key and password inside the window
 ./c/secure-pq-chat-gui gui --nick alice --invite-file invite.txt --scale 2   # any `join` option works
 ```
 
 ```text
-+ File Room Peer View Help ------------------------------- alice  P2P E2EE-PQ +
-| #general  | #general [3 here] E2EE sender keys, room-key mode | alice       |
-| #ops      | [12:00] <bob> hi                                  | + bob [PQ]  |
-| @bob [PQ] | [12:01] * peer #a1b2 connected [UNVERIFIED] ...   | ? #a1b2     |
++ File Server Peer View Help ----------------------------- alice  P2P E2EE-PQ +
+| #general  | #general [3 here] E2EE sender keys, server-key mode | alice     |
+| #ops      | [12:00] <bob> hi                                    | + bob [PQ]|
+| @bob [PQ] | [12:01] * peer #a1b2 connected [UNVERIFIED] ...     | ? #a1b2   |
 | [input line: text, /commands, pasted invites and SAS codes]                 |
 ```
 
 - **Left**: open tabs (channels and `@dm`s; red = unread). Click to switch.
-- **Right**: peers with trust markers (`+` verified, `%` room member, `?` unverified). Double-click a peer to `/dm` it, `/accept` its DM request, or (if unverified) show its SAS and pre-fill `/verify`. Right-click for Show SAS / Verify / DM / Accept / Decline.
-- **Menus**: File (show / copy invite, quit), Room (join, part, close tab, list channels / peers), Peer, View (tabs, zoom, notify mode), Help.
-- **Input line**: every in-chat command below works unchanged. Paste with Ctrl+V or middle-click; drag over chat text to copy it; PgUp/PgDn or the wheel scroll; Ctrl+=/Ctrl+- zoom; Ctrl+Q quits (Ctrl+C copies instead of quitting).
+- **Right**: peers with trust markers (`+` verified, `%` server member, `?` unverified). Double-click a peer to `/dm` it, `/accept` its DM request, or (if unverified) show its SAS and pre-fill `/verify`. Right-click for Show SAS / Verify / DM / Accept / Decline.
+- **Menus**: File (show / copy invite, quit), Server (join, part, close tab, list channels / peers), Peer, View (tabs, zoom, notify mode), Help.
+- **Input line**: every in-chat command below works unchanged, and a `/join #chan <password>` password is masked and kept out of history. Paste with Ctrl+V or middle-click; drag over chat text to copy it; PgUp/PgDn or the wheel scroll; Ctrl+=/Ctrl+- zoom; Ctrl+Q quits (Ctrl+C copies instead of quitting).
 - Notifications ring the bell, set the window urgency hint and show `(N) secure-pq-chat` in the title; never nicks or plaintext. Setup messages printed to stderr are mirrored into the status pane. The `host` router and `keygen-id` remain command-line only.
 
 ## In-Chat Commands & Shortcuts

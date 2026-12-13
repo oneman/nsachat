@@ -70,7 +70,7 @@ int tc_valid_channel_password(const char *channel, const uint8_t *pw, size_t pw_
 
 /* Where the password begins in "/join <#channel> <password>", or n if there is none,
  * so it can be masked and kept out of input history. */
-static size_t join_password_start(const char *s, size_t n) {
+size_t tc_join_password_start(const char *s, size_t n) {
     size_t i = 0;
     while (i < n && s[i] != ' ') i++;
     if (i == n || !((i == 5u && memcmp(s, "/join", 5u) == 0) || (i == 2u && memcmp(s, "/j", 2u) == 0))) return n;
@@ -535,7 +535,7 @@ static void tui_append_input_bar(tc_client_ui *t, char *buf, size_t cap, size_t 
         end = next_utf8_pos(t->input, t->inlen, end);
         shown++;
     }
-    size_t mask_from = join_password_start(t->input, t->inlen);
+    size_t mask_from = tc_join_password_start(t->input, t->inlen);
     size_t plain_end = end < mask_from ? end : mask_from;
     if (plain_end > t->view_start) sb_append(buf, cap, len, t->input + t->view_start, plain_end - t->view_start);
     for (size_t i = plain_end > t->view_start ? plain_end : t->view_start; i < end; i++) {
@@ -1682,7 +1682,7 @@ void tc_ui_submit_line(tc_client_ui *ui, const char *line, size_t len) {
             else (void)snprintf(ch, sizeof(ch), "#%s", arg);
             char *sp = strchr(ch, ' ');
             if (sp) *sp = '\0';
-            size_t pw_at = join_password_start(buf, len), pw_end = len;
+            size_t pw_at = tc_join_password_start(buf, len), pw_end = len;
             while (pw_end > pw_at && buf[pw_end - 1u] == ' ') pw_end--;
             int jrc = tc_ui_join_channel(ui, ch, (const uint8_t *)buf + pw_at, pw_end - pw_at);
             OPENSSL_cleanse(ch, sizeof(ch)); /* may hold part of the password */
@@ -2361,7 +2361,7 @@ void tc_ui_feed_tty(tc_client_ui *ui, const uint8_t *buf, size_t len, int *stop_
                 size_t l = ui->inlen;
                 memcpy(copy, ui->input, l);
                 copy[l] = '\0';
-                if (join_password_start(copy, l) == l) tui_push_history(ui, copy, l); /* never keep channel passwords */
+                if (tc_join_password_start(copy, l) == l) tui_push_history(ui, copy, l); /* never keep channel passwords */
                 OPENSSL_cleanse(ui->input, sizeof(ui->input));
                 ui->inlen = 0;
                 ui->cursor = 0;

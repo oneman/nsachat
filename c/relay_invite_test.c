@@ -52,7 +52,7 @@ int main(void) {
     pwi.flags = 0x04u;
     if(tc_invite_encode(&pwi, 1700000000, out) == 0) return 15;
 
-    /* Persistent flag (0x02): shared Go/C vector, valid at any time and only with expires == 0 */
+    /* Persistent flag (0x02): fixed vector, valid at any time and only with expires == 0 */
     const char pwire[]="tc4.BAIAKgAAAAAAAAAAAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4_QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl9g";
     for(uint64_t at=1700000000u;at<=1700000000u+50u*31536000u;at+=50u*31536000u){
         if(tc_invite_parse(pwire, at, &got) != 0 || got.flags != TC_INVITE_FLAG_PERSISTENT || got.expires != 0) return 16;

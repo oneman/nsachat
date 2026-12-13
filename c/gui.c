@@ -56,7 +56,7 @@ static const menu_item k_file_menu[] = {
     { NULL, NULL, A_SEP, NULL },
     { "Quit", "Ctrl+Q", A_QUIT, NULL },
 };
-static const menu_item k_room_menu[] = {
+static const menu_item k_server_menu[] = {
     { "Join channel...", "", A_PREFILL, "/join #" },
     { "Part channel", "", A_SUBMIT, "/part" },
     { "Close tab", "", A_SUBMIT, "/close" },
@@ -91,7 +91,7 @@ static const menu_item k_help_menu[] = {
 #define NITEMS(a) (sizeof(a) / sizeof((a)[0]))
 static const menu_def k_menus[] = {
     { "File", k_file_menu, NITEMS(k_file_menu) },
-    { "Room", k_room_menu, NITEMS(k_room_menu) },
+    { "Server", k_server_menu, NITEMS(k_server_menu) },
     { "Peer", k_peer_menu, NITEMS(k_peer_menu) },
     { "View", k_view_menu, NITEMS(k_view_menu) },
     { "Help", k_help_menu, NITEMS(k_help_menu) },
@@ -752,7 +752,7 @@ static void paint_nicks(tc_gui *g, tc_client_ui *ui) {
     int ly = r.y + r.h - 3 * g->lh - 3 * s;
     if (ly > y) {
         draw_text(g, x, ly + s, "+ verified", k_pal[C_GREEN], cols);
-        draw_text(g, x, ly + g->lh + s, "% room member", k_pal[C_BLUE], cols);
+        draw_text(g, x, ly + g->lh + s, "% server member", k_pal[C_BLUE], cols);
         draw_text(g, x, ly + 2 * g->lh + s, "? unverified", k_pal[C_RED], cols);
     }
 }
@@ -780,7 +780,7 @@ static void paint_header(tc_gui *g, tc_client_ui *ui) {
             for (size_t i = 0; i < TC_MAX_PEERS; i++)
                 if (ui->peers[i].used && peer_in_chan(&ui->peers[i], tab->chan_id)) n++;
             (void)snprintf(txt, sizeof(txt), "%s [%zu here] %s", tab->name, n,
-                           ui->has_room_key ? "E2EE sender keys, room-key mode" : "E2EE sender keys, manual /verify mode");
+                           ui->has_room_key ? "E2EE sender keys, server-key mode" : "E2EE sender keys, manual /verify mode");
         }
     }
     draw_text(g, r.x + 3 * s, r.y + 3 * s, txt, RGB_LIGHT, (r.w - 6 * s) / g->cw);
@@ -837,6 +837,7 @@ static void paint_edit(tc_gui *g, tc_client_ui *ui) {
     const char *buf = "";
     size_t len = 0, cur = 0;
     int hidden = 0;
+    size_t mask_from = (size_t)-1;
     if (g->prompting) {
         int lc = draw_text(g, x, y, g->plabel, k_pal[C_NAVY], cols);
         x += (lc + 1) * g->cw;
@@ -844,6 +845,7 @@ static void paint_edit(tc_gui *g, tc_client_ui *ui) {
         buf = g->pbuf; len = g->plen; cur = g->pcur; hidden = g->phidden;
     } else if (ui && ui->active) {
         buf = ui->input; len = ui->inlen; cur = ui->cursor;
+        mask_from = tc_join_password_start(buf, len); /* "/join #chan <password>": mask the password */
     } else {
         draw_text(g, x, y, "connecting...", k_pal[C_GREY], cols);
         return;
@@ -865,9 +867,10 @@ static void paint_edit(tc_gui *g, tc_client_ui *ui) {
     int col = 0;
     for (size_t i = 0; i < len && col < cols;) {
         uint32_t cp;
+        int masked = hidden || i >= mask_from;
         i += utf8_decode(buf, len, i, &cp);
         if (cell++ < g->edit_view) continue;
-        draw_glyph(g, x + col * g->cw, y, hidden ? '*' : cp, 0);
+        draw_glyph(g, x + col * g->cw, y, masked ? '*' : cp, 0);
         col++;
     }
     int cx = x + (int)(cur_cell - g->edit_view) * g->cw;
@@ -1231,7 +1234,7 @@ static void run_action(tc_gui *g, const menu_item *it) {
     case A_COPY_INVITE: {
         const char *inv = g->ui->share_invite[0] ? g->ui->share_invite : g->ui->bare_invite;
         own_selection(g, inv, strlen(inv));
-        ui_sys(g, "room invite copied to the clipboard");
+        ui_sys(g, "server invite copied to the clipboard");
         break;
     }
     case A_QUIT: quit(g); break;

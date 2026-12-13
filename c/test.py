@@ -247,7 +247,7 @@ int main(void) {
     assert(memcmp(cid1, cid2, TC_CHAN_ID_LEN) == 0);
     assert(memcmp(cid1, cid3, TC_CHAN_ID_LEN) != 0);
 
-    /* Channel password: shared Go/C vector; holding the Sender Key is not enough without the password */
+    /* Channel password: fixed vector; holding the Sender Key is not enough without the password */
     {
         const char *pw = "correct horse battery staple";
         uint8_t pcid[TC_CHAN_ID_LEN], pkey[32], got[TC_CHAN_ID_LEN + 32u];

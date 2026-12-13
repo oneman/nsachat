@@ -160,6 +160,8 @@ void tc_ui_switch_tab(tc_client_ui *ui, size_t idx);
 
 #define TC_CHAN_PW_ERROR "channel password must be 16-256 bytes, and #general cannot have one"
 int tc_valid_channel_password(const char *channel, const uint8_t *pw, size_t pw_len);
+/* Where the password begins in an input line "/join <#channel> <password>", or n if there is none. */
+size_t tc_join_password_start(const char *s, size_t n);
 /* Opens (or switches to) a channel. pw_len > 0 selects the separate password-protected channel
  * of that name. Returns -1 for an invalid name and -2 for an unusable password. */
 int tc_ui_join_channel(tc_client_ui *ui, const char *name, const uint8_t *pw, size_t pw_len);
