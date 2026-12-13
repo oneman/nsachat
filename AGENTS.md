@@ -32,6 +32,8 @@ Before committing changes, verify the C edition:
 # C (macOS Homebrew paths; omit overrides if pkg-config/system libs are used)
 make -C c OPENSSL_PREFIX="$(brew --prefix openssl@3)" SODIUM_PREFIX="$(brew --prefix libsodium)" JSONC_PREFIX="$(brew --prefix json-c)"
 python3 c/test.py ./c/secure-pq-chat-c "$(brew --prefix openssl@3)/bin/openssl"
-```
 
-`tests/relay_matrix.py` needs a loopback DERP v2 fixture binary; the previous Go fixture was removed, so it cannot run until a replacement exists.
+# Multi-peer relay matrix (loopback DERP v2 test relay)
+make -C c derp-fixture OPENSSL_PREFIX="$(brew --prefix openssl@3)" SODIUM_PREFIX="$(brew --prefix libsodium)" JSONC_PREFIX="$(brew --prefix json-c)"
+OPENSSL="$(brew --prefix openssl@3)/bin/openssl" python3 tests/relay_matrix.py ./c/derp-fixture ./c/secure-pq-chat-c ./c/secure-pq-chat-c
+```
