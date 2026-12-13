@@ -37,10 +37,20 @@ HEADERS = tui.h e2ee.h secret.h session.h relay_derp.h relay_invite.h relay_map.
 secure-pq-chat-c: $(SOURCES) $(HEADERS)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -pthread -o $@ $(SOURCES) $(OPENSSL_LIBS) $(SODIUM_LIBS) $(JSONC_LIBS) $(CURL_LIBS)
 
+# Optional mIRC-style X11 desktop client (raw libxcb + embedded bitmap font).
+# Only this target links libxcb; the terminal build above has no X dependency.
+XCB_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags xcb)
+XCB_LIBS ?= $(shell $(PKG_CONFIG) --libs xcb 2>/dev/null || echo -lxcb)
+
+gui: secure-pq-chat-gui
+
+secure-pq-chat-gui: $(SOURCES) $(HEADERS) gui.c gui.h gui_font.h
+	$(CC) $(CPPFLAGS) $(XCB_CFLAGS) -DTC_GUI $(CFLAGS) $(LDFLAGS) -pthread -o $@ $(SOURCES) gui.c $(OPENSSL_LIBS) $(SODIUM_LIBS) $(JSONC_LIBS) $(CURL_LIBS) $(XCB_LIBS)
+
 # Loopback DERP v2 relay used only by tests/relay_matrix.py.
 derp-fixture: ../tests/derpfixture/derp_fixture.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -pthread -o $@ $< $(OPENSSL_LIBS) $(SODIUM_LIBS)
 
-.PHONY: clean
+.PHONY: clean gui
 clean:
-	rm -f secure-pq-chat-c derp-fixture
+	rm -f secure-pq-chat-c secure-pq-chat-gui derp-fixture

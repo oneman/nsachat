@@ -11,6 +11,9 @@
 #include "secret.h"
 #include "session.h"
 #include "tui.h"
+#ifdef TC_GUI
+#include "gui.h"
+#endif
 
 #include <curl/curl.h>
 #include <errno.h>
@@ -92,6 +95,31 @@ static volatile sig_atomic_t g_stop = 0;
 static volatile sig_atomic_t g_winch = 0;
 static void on_sig(int s) { (void)s; g_stop = 1; }
 static void on_winch(int s) { (void)s; g_winch = 1; }
+
+#ifdef TC_GUI
+/* Non-NULL when running as the XCB desktop client: it replaces stdin/stdout. */
+static tc_gui *g_gui = NULL;
+#define GUI_ACTIVE (g_gui != NULL)
+#else
+#define GUI_ACTIVE 0
+#endif
+
+static int interactive_input(void) {
+    return GUI_ACTIVE || isatty(STDIN_FILENO);
+}
+
+/* Prints prompt and reads one line (GUI input line when the GUI is active). */
+static int read_prompt_line(const char *prompt, char *line, size_t cap) {
+#ifdef TC_GUI
+    if (g_gui) {
+        if (tc_gui_prompt(g_gui, prompt, 0, line, cap) != 0) { g_stop = 1; return -1; }
+        return 0;
+    }
+#endif
+    fprintf(stderr, "%s", prompt);
+    fflush(stderr);
+    return fgets(line, (int)cap, stdin) ? 0 : -1;
+}
 
 static int64_t now_ms(void) {
     struct timespec ts;
@@ -763,15 +791,29 @@ static int run_client_session(const client_conn_cfg *cfg, SSL_CTX *ctx, const ch
     size_t inlen = 0;
     tc_client_ui *ui = calloc(1, sizeof(*ui));
     if (!ui) { conn_close(&c); if (mux) tc_relay_mux_stop(mux); SSL_CTX_free(ctx); return 1; }
-    int stdin_flags = fcntl(STDIN_FILENO, F_GETFL, 0);
+    int gui_mode = GUI_ACTIVE;
+    int in_fd = STDIN_FILENO;
+#ifdef TC_GUI
+    if (gui_mode) in_fd = tc_gui_fd(g_gui);
+#endif
+    int stdin_flags = gui_mode ? -1 : fcntl(STDIN_FILENO, F_GETFL, 0);
     int stdin_is_tty = isatty(STDIN_FILENO);
-    if (!stdin_is_tty && stdin_flags >= 0) (void)set_nonblock(STDIN_FILENO);
+    if (!gui_mode && !stdin_is_tty && stdin_flags >= 0) (void)set_nonblock(STDIN_FILENO);
 
     while (!g_stop) {
         if (g_winch) {
             g_winch = 0;
             if (ui->active) tc_ui_resize(ui);
         }
+#ifdef TC_GUI
+        /* The window replaces stdin: same back-pressure rule as the terminal path. */
+        if (gui_mode && (offline || !authed || (c.wcap - c.wlen) >= TC_MAX_PAYLOAD + 3u)) {
+            int stop_req = 0, eof_req = 0;
+            tc_gui_pump(g_gui, ui, &stop_req, &eof_req);
+            if (stop_req) { g_stop = 1; break; }
+            if (eof_req) stdin_open = 0;
+        }
+#endif
         int64_t now = now_ms();
 
         if (offline) {
@@ -798,9 +840,10 @@ static int run_client_session(const client_conn_cfg *cfg, SSL_CTX *ctx, const ch
                 backoff_ms *= 2;
                 if (backoff_ms > 15000) backoff_ms = 15000;
             }
-            struct pollfd pstdin = { .fd = STDIN_FILENO, .events = POLLIN, .revents = 0 };
+            struct pollfd pstdin = { .fd = in_fd, .events = POLLIN, .revents = 0 };
             int pr = poll(&pstdin, 1, 50);
             if (pr < 0 && errno != EINTR) break;
+            if (gui_mode) continue; /* X events are handled at the top of the loop */
             if (pr > 0 && (pstdin.revents & (POLLERR | POLLNVAL)) && !(pstdin.revents & POLLIN)) {
                 stdin_open = 0;
             } else if (pr > 0 && (pstdin.revents & (POLLIN | POLLHUP))) {
@@ -865,8 +908,8 @@ static int run_client_session(const client_conn_cfg *cfg, SSL_CTX *ctx, const ch
             struct pollfd pfds[2];
             nfds_t nfds = 1;
             pfds[0].fd = c.fd; pfds[0].events = c.r_ev | c.w_ev; pfds[0].revents = 0;
-            if (authed && stdin_open && (c.wcap - c.wlen) >= TC_MAX_PAYLOAD + 3u) {
-                pfds[1].fd = STDIN_FILENO; pfds[1].events = POLLIN; pfds[1].revents = 0; nfds = 2;
+            if ((authed || gui_mode) && stdin_open && (c.wcap - c.wlen) >= TC_MAX_PAYLOAD + 3u) {
+                pfds[1].fd = in_fd; pfds[1].events = POLLIN; pfds[1].revents = 0; nfds = 2;
             }
             int pr = poll(pfds, nfds, 50);
             if (pr < 0 && errno != EINTR) break;
@@ -895,7 +938,10 @@ static int run_client_session(const client_conn_cfg *cfg, SSL_CTX *ctx, const ch
                                 if (first_connect) {
                                     ever_authed = 1;
                                     save_client_session_after_auth(cfg, nick, room_key, bare_invite);
-                                    tc_ui_init(ui, nick, p, local_id, trusted, room_key, bare_invite, client_send_frame_cb, &c);
+                                    tc_ui_init(ui, nick, p, local_id, trusted, room_key, bare_invite, client_send_frame_cb, &c, gui_mode);
+#ifdef TC_GUI
+                                    if (gui_mode) tc_gui_attach(g_gui, ui);
+#endif
                                 } else {
                                     tc_ui_on_reconnect(ui, p, client_send_frame_cb, &c);
                                 }
@@ -984,9 +1030,12 @@ static int run_client_session(const client_conn_cfg *cfg, SSL_CTX *ctx, const ch
                     ok = 0; break;
                 }
                 if (!ok) conn_lost = 1;
+                if (gui_mode && ui->active) ui->gui_dirty = 1;
             }
 
-            if (!conn_lost && pr > 0 && nfds == 2 && (pfds[1].revents & (POLLERR | POLLNVAL)) &&
+            if (gui_mode) {
+                /* X events are handled at the top of the loop. */
+            } else if (!conn_lost && pr > 0 && nfds == 2 && (pfds[1].revents & (POLLERR | POLLNVAL)) &&
                 !(pfds[1].revents & POLLIN)) {
                 stdin_open = 0;
             } else if (!conn_lost && pr > 0 && nfds == 2 && (pfds[1].revents & (POLLIN | POLLHUP))) {
@@ -1075,6 +1124,32 @@ typedef struct {
 } cli_opts;
 
 static int read_hidden_ex(const char *prompt, uint8_t *out, size_t cap, size_t *n, int is_invite) {
+#ifdef TC_GUI
+    if (g_gui) {
+        char line[TC_SECRET_MAX + TC_RELAY_INVITE_INPUT_MAX + 4u];
+        if (tc_gui_prompt(g_gui, prompt, 1, line, sizeof(line)) != 0) {
+            OPENSSL_cleanse(line, sizeof(line));
+            OPENSSL_cleanse(out, cap);
+            g_stop = 1;
+            return -1;
+        }
+        size_t len = strlen(line), used = 0, start = 0;
+        int overflow = 0;
+        if (!is_invite) {
+            while (start < len && is_ascii_space((uint8_t)line[start])) start++;
+            while (len > start && is_ascii_space((uint8_t)line[len - 1u])) len--;
+        }
+        for (size_t i = start; i < len; i++) {
+            if (is_invite && is_ascii_space((uint8_t)line[i])) continue;
+            if (used < cap) out[used++] = (uint8_t)line[i];
+            else overflow = 1;
+        }
+        OPENSSL_cleanse(line, sizeof(line));
+        if (overflow) { OPENSSL_cleanse(out, cap); return -1; }
+        *n = used;
+        return 0;
+    }
+#endif
     int fd = open("/dev/tty", O_RDWR | O_NOCTTY | O_CLOEXEC);
     if (fd < 0) return -1;
     struct termios old, raw;
@@ -1139,15 +1214,13 @@ static int read_hidden_ex(const char *prompt, uint8_t *out, size_t cap, size_t *
 }
 
 static int prompt_visible_nick(char out[TC_NICK_MAX + 1u]) {
-    if (!isatty(STDIN_FILENO)) {
+    if (!interactive_input()) {
         fprintf(stderr, "--nick is required (no OS username fallback)\n");
         return -1;
     }
     char line[128];
     for (int attempt = 1; attempt <= 3 && !g_stop; attempt++) {
-        fprintf(stderr, "Nickname (1-20 printable ASCII chars, no spaces): ");
-        fflush(stderr);
-        if (!fgets(line, sizeof(line), stdin)) break;
+        if (read_prompt_line("Nickname (1-20 printable ASCII chars, no spaces): ", line, sizeof(line)) != 0) break;
         size_t len = strlen(line);
         while (len > 0 && is_ascii_space((uint8_t)line[len - 1u])) line[--len] = '\0';
         size_t start = 0;
@@ -1167,13 +1240,11 @@ static int prompt_room_key(uint8_t room_key_out[TC_ROOM_KEY_BYTES], int *has_rk_
     *has_rk_out = 0;
     *generated_out = 0;
     OPENSSL_cleanse(room_key_out, TC_ROOM_KEY_BYTES);
-    if (!isatty(STDIN_FILENO)) return 0;
+    if (!interactive_input()) return 0;
 
     char line[128];
     for (int attempt = 1; attempt <= 3 && !g_stop; attempt++) {
-        fprintf(stderr, "Server key? [Enter = generate new, 'none' = manual /verify]: ");
-        fflush(stderr);
-        if (!fgets(line, sizeof(line), stdin)) {
+        if (read_prompt_line("Server key? [Enter = generate new, 'none' = manual /verify]: ", line, sizeof(line)) != 0) {
             OPENSSL_cleanse(line, sizeof(line));
             if (g_stop) return -1;
             return 0;
@@ -1240,17 +1311,17 @@ static int prompt_saved_session_picker(int is_host, char lines[][192], size_t co
     char line[64];
     int invalid_attempts = 0;
     while (count > 0 && !g_stop) {
+        char prompt[160];
         if (count == 1u) {
-            fprintf(stderr, "%s", is_host
+            (void)snprintf(prompt, sizeof(prompt), "%s", is_host
                 ? "Resume saved host session or start new? [Enter = resume #1, 'n' = new server, 'd' = delete]: "
                 : "Join saved session or start new? [Enter = rejoin #1, 'n' = new, 'd' = delete]: ");
         } else {
-            fprintf(stderr, is_host
+            (void)snprintf(prompt, sizeof(prompt), is_host
                 ? "Select host session [1-%zu, Enter = 1, 'n' = new server, 'd <num>' = delete, 'da' = delete all]: "
                 : "Select session [1-%zu, Enter = 1, 'n' = new, 'd <num>' = delete, 'da' = delete all]: ", count);
         }
-        fflush(stderr);
-        if (!fgets(line, sizeof(line), stdin)) return -2;
+        if (read_prompt_line(prompt, line, sizeof(line)) != 0) return -2;
         size_t len = strlen(line);
         while (len > 0 && is_ascii_space((uint8_t)line[len - 1u])) line[--len] = '\0';
         size_t start = 0;
@@ -1425,7 +1496,7 @@ static int run_relay_cli(int argc, char **argv, int host) {
         return 2;
     }
 
-    int is_tty = isatty(STDIN_FILENO);
+    int is_tty = interactive_input();
     time_t now = time(NULL);
     if (now <= 0) return 1;
     uint8_t channel_pw[TC_SECRET_MAX] = {0};
@@ -1918,10 +1989,41 @@ int main(int argc, char **argv) {
     }
     if (argc >= 2 && strcmp(argv[1], "host") == 0) return run_relay_cli(argc, argv, 1);
     if (argc >= 2 && strcmp(argv[1], "join") == 0) return run_relay_cli(argc, argv, 0);
+#ifdef TC_GUI
+    if (argc == 1 || strcmp(argv[1], "gui") == 0) {
+        /* Desktop client: same options as join (plus --scale N); prompts appear in the window. */
+        char *args[64];
+        int n = 0, scale = 1;
+        args[n++] = argv[0];
+        args[n++] = (char *)"gui";
+        for (int i = 2; i < argc && n < 63; i++) {
+            if (strcmp(argv[i], "--scale") == 0 && i + 1 < argc) {
+                scale = atoi(argv[++i]);
+                continue;
+            }
+            args[n++] = argv[i];
+        }
+        g_gui = tc_gui_open(scale);
+        if (!g_gui) return 1;
+        int rc = run_relay_cli(n, args, 0);
+        if (rc != 0 && !g_stop) {
+            fprintf(stderr, "session ended (exit status %d)\n", rc);
+            char tmp[4];
+            (void)tc_gui_prompt(g_gui, "Press Enter to close", 0, tmp, sizeof(tmp));
+        }
+        tc_gui_close(g_gui);
+        g_gui = NULL;
+        return rc;
+    }
+#endif
 
     fprintf(stderr, "Usage:\n"
                     "  secure-pq-chat-c host [--require-password] [--password-file path] [--region id] [--state-file path] [--persistent] [--no-save] [--relay-only] [--p2p-lan]\n"
                     "  secure-pq-chat-c join --nick <name> [--channel name] [--channel-password-file path] [--invite-file path] [--password-file path] [--session-file path] [--no-save] [--identity-file path] [--trusted-peers path] [--relay-only] [--p2p-lan]\n"
-                    "  secure-pq-chat-c keygen-id <path>\n");
+                    "  secure-pq-chat-c keygen-id <path>\n"
+#ifdef TC_GUI
+                    "  secure-pq-chat-gui [gui] [--scale 1-4] [join options]   (X11 desktop client)\n"
+#endif
+                    );
     return 2;
 }

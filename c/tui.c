@@ -607,6 +607,7 @@ static void tui_append_chat_line(const tc_client_ui *t, char *buf, size_t cap, s
 
 static void tui_redraw_input(tc_client_ui *t) {
     if (!t->active) return;
+    if (t->gui) { t->gui_dirty = 1; return; }
     char buf[TC_MSG_MAX + 256u];
     size_t len = 0;
     tui_append_input_bar(t, buf, sizeof(buf), &len);
@@ -616,6 +617,7 @@ static void tui_redraw_input(tc_client_ui *t) {
 
 static void tui_redraw_bars(tc_client_ui *t) {
     if (!t->active) return;
+    if (t->gui) { t->gui_dirty = 1; return; }
     char buf[TC_MSG_MAX + 1536u];
     size_t len = 0;
     tui_append_status_bar(t, buf, sizeof(buf), &len);
@@ -628,7 +630,8 @@ static void tui_redraw_bars(tc_client_ui *t) {
 static void tui_clear_focus_unread(tc_client_ui *t) {
     if (t->unfocused_unread == 0) return;
     t->unfocused_unread = 0;
-    if (t->active) {
+    t->gui_dirty = 1;
+    if (t->active && !t->gui) {
         const char reset_title[] = "\033]0;secure-pq-chat\033\\";
         tui_write_all(reset_title, sizeof(reset_title) - 1u);
     }
@@ -648,6 +651,17 @@ static void tui_notify_incoming(tc_client_ui *t) {
                        (t->is_apple_terminal && !t->focus_seen);
     if (!should_alert) return;
 
+    if (t->gui) {
+        /* The GUI shows the count in its title and rings the bell; never any plaintext or nicks. */
+        if (unfocused && t->unfocused_unread < 9999u) t->unfocused_unread++;
+        int64_t gnow = ui_now_ms();
+        if (t->last_notify_ms == 0 || gnow - t->last_notify_ms >= 2000) {
+            t->last_notify_ms = gnow;
+            t->gui_alerts++;
+        }
+        t->gui_dirty = 1;
+        return;
+    }
     char buf[192];
     size_t len = 0;
     if (unfocused) {
@@ -672,6 +686,7 @@ static void tui_notify_incoming(tc_client_ui *t) {
 
 static void tui_full_redraw(tc_client_ui *t) {
     if (!t->active) return;
+    if (t->gui) { t->gui_dirty = 1; return; }
     tui_query_size(t);
     const tc_tui_tab *tab = &t->tabs[t->cur_tab];
     size_t show = tab->count;
@@ -789,6 +804,11 @@ static void append_tab_msg(tc_client_ui *t, size_t tab_idx, int64_t stamp, const
         fflush(stdout);
         return;
     }
+    if (t->gui) {
+        if (tab_idx != t->cur_tab) tab->unread = 1;
+        t->gui_dirty = 1;
+        return;
+    }
     if (tab_idx == t->cur_tab) {
         char buf[TC_MSG_MAX * 2u + 512u];
         size_t len = 0;
@@ -808,6 +828,10 @@ void tc_ui_print_sys_tab(tc_client_ui *ui, size_t tab_idx, const char *msg) {
 
 void tc_ui_print_sys(tc_client_ui *ui, const char *msg) {
     tc_ui_print_sys_tab(ui, ui->cur_tab, msg);
+}
+
+void tc_ui_switch_tab(tc_client_ui *ui, size_t idx) {
+    if (ui) tui_switch_tab(ui, idx);
 }
 
 void tc_ui_resize(tc_client_ui *ui) {
@@ -837,7 +861,8 @@ void tc_ui_init(tc_client_ui *ui,
                 const uint8_t *room_key,
                 const char *bare_invite,
                 tc_send_frame_fn send_fn,
-                void *send_ctx) {
+                void *send_ctx,
+                int gui) {
     memset(ui, 0, sizeof(*ui));
     (void)snprintf(ui->nick, sizeof(ui->nick), "%s", nick);
     memcpy(ui->my_peer_id, my_peer_id, TC_PEER_ID_LEN);
@@ -874,6 +899,16 @@ void tc_ui_init(tc_client_ui *ui,
     const char *st = getenv("STY");
     ui->in_mux = ((tm && *tm) || (st && *st));
 
+    if (gui) {
+        ui->gui = 1;
+        ui->use_color = 1;
+        ui->active = 1;
+        ui->rows = 24;
+        ui->cols = 80;
+        tui_append_banner(ui);
+        ui->gui_dirty = 1;
+        return;
+    }
     if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO)) return;
     if (tcgetattr(STDIN_FILENO, &ui->orig_term) != 0) return;
     struct termios raw = ui->orig_term;
@@ -915,6 +950,7 @@ void tc_ui_cleanup(tc_client_ui *ui) {
     ui->hist_pos = -1;
     if (!ui->active) return;
     ui->active = 0;
+    if (ui->gui) return;
     char buf[128];
     size_t len = 0;
     sb_printf(buf, sizeof(buf), &len, "\033[?1004l\033]0;\033\\\033[r\033[%d;1H\033[2K\033[%d;1H\033[2K\r\n",

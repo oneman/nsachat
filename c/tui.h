@@ -98,6 +98,9 @@ typedef struct {
     int is_apple_terminal;
     int is_kitty;
     int in_mux;
+    int gui;              /* rendered by an external GUI (gui_xcb.c) instead of the terminal */
+    int gui_dirty;        /* GUI must repaint */
+    unsigned int gui_alerts; /* bumped on each (rate-limited) incoming-message alert */
     struct termios orig_term;
 
     char nick[TC_NICK_MAX + 1u];
@@ -143,7 +146,8 @@ void tc_ui_init(tc_client_ui *ui,
                 const uint8_t *room_key,
                 const char *bare_invite,
                 tc_send_frame_fn send_fn,
-                void *send_ctx);
+                void *send_ctx,
+                int gui);
 void tc_ui_cleanup(tc_client_ui *ui);
 void tc_ui_on_disconnect(tc_client_ui *ui);
 void tc_ui_on_reconnect(tc_client_ui *ui, const uint8_t new_peer_id[TC_PEER_ID_LEN],
@@ -152,6 +156,7 @@ void tc_ui_resize(tc_client_ui *ui);
 void tc_ui_set_transport(tc_client_ui *ui, int is_p2p);
 void tc_ui_print_sys_tab(tc_client_ui *ui, size_t tab_idx, const char *msg);
 void tc_ui_print_sys(tc_client_ui *ui, const char *msg);
+void tc_ui_switch_tab(tc_client_ui *ui, size_t idx);
 
 #define TC_CHAN_PW_ERROR "channel password must be 16-256 bytes, and #general cannot have one"
 int tc_valid_channel_password(const char *channel, const uint8_t *pw, size_t pw_len);
