@@ -261,7 +261,7 @@ with tempfile.TemporaryDirectory(prefix="tc4-interop.") as td:
                     p.kill()
                     p.wait(timeout=5)
 
-        # 4. Mixed Go + C 20-participant room using #<room_key> + 21st late joiner + DM upgrade
+        # 4. 20-participant room using #<room_key> + 21st late joiner + DM upgrade
         rk_b64 = base64.urlsafe_b64encode(os.urandom(32)).rstrip(b"=")
         assert len(rk_b64) == 43
         share_invite = invite + b"#" + rk_b64
@@ -303,7 +303,7 @@ with tempfile.TemporaryDirectory(prefix="tc4-interop.") as td:
                 bufs4, timeout=20
             )
 
-            # Multi-party /join #ops between mixed Go and C room members with 0 /verify commands.
+            # Multi-party /join #ops between room members with 0 /verify commands.
             u01.stdin.write(b"/join #ops\n")
             u01.stdin.flush()
             u02.stdin.write(b"/join #ops\n")
@@ -504,7 +504,7 @@ with tempfile.TemporaryDirectory(prefix="tc4-interop.") as td:
                 bufs6, timeout=15
             )
 
-            # Resume host using the OPPOSITE binary (cross-impl Go <-> C host state resume!) with same password.
+            # Resume host using the OPPOSITE binary (cross-binary host state resume when HOST_BIN and JOIN_BIN differ) with same password.
             host2_resumed = subprocess.Popen(
                 [join_bin, "host", "--password-file", str(pw), "--state-file", str(host_state), *common],
                 cwd=host_cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE

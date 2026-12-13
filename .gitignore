@@ -1,21 +1,9 @@
 # Built binaries.
-/secure-pq-chat
-/go/go
 /c/secure-pq-chat-c
 /c/tailcat-c
-/tailcat
-/tailcat-go
-/derp-fixture
-
-# GoReleaser output.
-/dist
 
 # Nix build output.
 /result
-
-# Go test artifacts.
-*.test
-*.out
 
 # Build output.
 /build
