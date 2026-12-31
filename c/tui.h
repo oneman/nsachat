@@ -84,6 +84,7 @@ typedef struct {
     int active;
     int use_color;
     int is_p2p;
+    int is_tcp;           /* direct TCP server: no relay, no P2P upgrade */
     int disconnected;
     int rows;
     int cols;

@@ -663,6 +663,7 @@ static void paint_menubar(tc_gui *g, tc_client_ui *ui) {
     uint32_t mc;
     if (!ui || !ui->active) { mode = g->prompting ? "SETUP" : "CONNECTING"; mc = k_pal[C_GREY]; }
     else if (ui->disconnected) { mode = "OFFLINE"; mc = k_pal[C_RED]; }
+    else if (ui->is_tcp) { mode = "TCP"; mc = k_pal[C_GREEN]; }
     else if (ui->is_p2p) { mode = "P2P"; mc = k_pal[C_GREEN]; }
     else { mode = "DERP"; mc = k_pal[C_MAROON]; }
     char right[96];

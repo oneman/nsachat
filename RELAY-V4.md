@@ -53,14 +53,18 @@ ASCII `tc4.` followed by 144 unpadded base64url characters encoding 108 bytes:
 | Offset | Size | Field |
 | --- | --- | --- |
 | 0 | 1 | Version (`4`) |
-| 1 | 1 | Flags (`0x00` = no server password; bit `0x01` = server password required; bit `0x02` = persistent, never expires; all other bits must be `0`) |
-| 2 | 2 | Relay region ID (`uint16` big-endian, nonzero) |
+| 1 | 1 | Flags (`0x00` = no server password; bit `0x01` = server password required; bit `0x02` = persistent, never expires; bit `0x80` = direct TCP; all other bits must be `0`) |
+| 2 | 2 | Relay region ID, or the TCP port with flag `0x80` (`uint16` big-endian, nonzero) |
 | 4 | 8 | Expiry Unix timestamp (`uint64` big-endian; must be `> now` and `<= now + 7d + 5m`, or exactly `0` if and only if flag `0x02` is set) |
-| 12 | 32 | DERP host Curve25519 public key (nonzero) |
+| 12 | 32 | DERP host Curve25519 public key (nonzero), or the host address with flag `0x80` |
 | 44 | 32 | Inner TLS Ed25519 leaf certificate SHA-256 pin (nonzero) |
 | 76 | 32 | Admission secret (nonzero) |
 
-Port, hostname, server password, and private keys are never included in the invite.
+The server password and private keys are never included in the invite. The host address and port are included only with flag `0x80`.
+
+### Direct TCP Servers (flag `0x80`)
+
+`host --tcp <address:port>` replaces the relay with one TCP connection per client. The 32-byte address field holds either `0x06 || IPv6 address (16B) || 15 zero bytes`, or an IPv4 address or DNS name (1..32 characters of `[A-Za-z0-9.-]`, starting with a letter or digit) as zero-padded ASCII. Any other content is rejected. Implementations without this flag reject the invite. See [Direct TCP](#direct-tcp) for the transport.
 
 ### Persistent Servers (flag `0x02`)
 
@@ -87,6 +91,14 @@ Clients may append `#<43-char-canonical-base64url-32-byte-key>` (total 192 chars
   - UDP probes, pongs, and data packets (`TCP2`, kinds `0x02`/`0x04`/`0x03`) are HMAC-SHA256 authenticated with the per-peer TLS exporter key (`"tailcat-v4-p2p"` for probes/pongs; 16-byte truncated `"tailcat-v4-udp-data"` tag + verified peer candidate address check for data packets).
   - Neither host nor client logs or renders raw peer IP addresses.
 
+### Direct TCP
+
+With invite flag `0x80`, the inner TLS 1.3 session above runs directly on a TCP connection from client to host. DERP, `TCR3`, STUN, P2P UDP and `'X'` frames are not used.
+
+- The relay path authenticates every packet with the admission secret, but anyone can connect to a TCP port. The client's first frame is therefore `'T'` (`TCP_ADMIT`), carrying `HMAC-SHA256(admission_secret, ExportKeyingMaterial("EXPORTER-tailcat-v4-tcp-admit", empty, 32))`. The host accepts no other frame before a valid one. Because the proof is bound to a session whose certificate the client has pinned, it cannot be replayed or relayed into another session.
+- Five failed admissions or authentications within a minute block new connections from that IPv4 address or IPv6 `/64` until the minute ends. When all 32 slots are taken, a new connection replaces the oldest one that has not authenticated yet.
+- The host sees each client's IP address, and network observers see that the two addresses communicate. Neither address is hidden by a relay.
+
 ---
 
 ## 4. Wire Framing (Inner PQ-TLS 1.3)
@@ -96,6 +108,7 @@ Every frame has a 3-byte header: `payload_len (uint16 BE, 0..2048) || type (1B) 
 | Type | Direction | Payload |
 | --- | --- | --- |
 | `'A'` `AUTH` | C → H | `pass_len (2B BE) \|\| password (16..256B) \|\| id_pub (32B) \|\| eph_x25519 (32B) \|\| eph_mlkem768_ek (1184B) \|\| prekey_sig (64B)` |
+| `'T'` `TCP_ADMIT` | C → H | `proof (32B)`; required before `AUTH` on direct TCP, invalid otherwise |
 | `'O'` `AUTH_OK` | H → C | `my_peer_id (8B)` |
 | `'J'` `PEER_JOIN` | H → C | `peer_id (8B) \|\| id_pub (32B) \|\| eph_x25519 (32B) \|\| eph_mlkem768_ek (1184B) \|\| prekey_sig (64B)` |
 | `'L'` `PEER_LEAVE` | H → C | `peer_id (8B)` |

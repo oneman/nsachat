@@ -1,17 +1,62 @@
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include "relay_invite.h"
+#include <arpa/inet.h>
 #include <sodium.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 
 #define B64_VARIANT sodium_base64_VARIANT_URLSAFE_NO_PADDING
-#define KNOWN_FLAGS (TC_INVITE_FLAG_PASSWORD | TC_INVITE_FLAG_PERSISTENT)
+#define KNOWN_FLAGS (TC_INVITE_FLAG_PASSWORD | TC_INVITE_FLAG_PERSISTENT | TC_INVITE_FLAG_TCP)
 
 int tc_invite_expiry_valid(uint64_t expires, int persistent, uint64_t now) {
     if (persistent) return expires == 0;
     return now > 0 && expires > now && expires - now <= TC_RELAY_INVITE_MAX_FUTURE;
 }
 
+int tc_invite_set_tcp_host(tc_relay_invite *i, const char *host) {
+    if (!i || !host) return -1;
+    char check[TC_TCP_HOST_MAX];
+    size_t n = strlen(host);
+    memset(i->host_key, 0, 32);
+    if (strchr(host, ':')) {
+        i->host_key[0] = 6;
+        if (inet_pton(AF_INET6, host, i->host_key + 1) != 1) n = 0;
+    } else if (n <= 32) {
+        memcpy(i->host_key, host, n);
+    }
+    if (n > 0 && tc_invite_get_tcp_host(i, check) == 0) return 0;
+    memset(i->host_key, 0, 32);
+    return -1;
+}
+
+int tc_invite_get_tcp_host(const tc_relay_invite *i, char out[TC_TCP_HOST_MAX]) {
+    if (!i || !out) return -1;
+    const uint8_t *k = i->host_key;
+    memset(out, 0, TC_TCP_HOST_MAX);
+    if (k[0] == 6) {
+        return sodium_is_zero(k + 17, 15) && inet_ntop(AF_INET6, k + 1, out, TC_TCP_HOST_MAX) ? 0 : -1;
+    }
+    size_t n = 0;
+    for (; n < 32 && k[n]; n++) {
+        uint8_t c = k[n];
+        int alnum = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+        if (!alnum && ((c != '.' && c != '-') || n == 0)) n = 33;
+    }
+    if (n == 0 || n > 32 || !sodium_is_zero(k + n, 32 - n)) return -1;
+    memcpy(out, k, n);
+    return 0;
+}
+
+void tc_format_tcp_addr(const char *host, uint16_t port, char *out, size_t cap) {
+    (void)snprintf(out, cap, strchr(host, ':') ? "[%s]:%u" : "%s:%u", host, (unsigned)port);
+}
+
 static int valid(const tc_relay_invite *i, uint64_t now) {
+    char host[TC_TCP_HOST_MAX];
+    if ((i->flags & TC_INVITE_FLAG_TCP) && tc_invite_get_tcp_host(i, host) != 0) return 0;
     return (i->flags & (uint8_t)~KNOWN_FLAGS) == 0 && i->region &&
         tc_invite_expiry_valid(i->expires, (i->flags & TC_INVITE_FLAG_PERSISTENT) != 0, now) &&
         !sodium_is_zero(i->host_key,32) && !sodium_is_zero(i->host_cert_pin,32) &&

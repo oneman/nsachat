@@ -401,12 +401,12 @@ static void tui_append_status_bar(const tc_client_ui *t, char *buf, size_t cap, 
         used += llen;
     }
 
-    const char *mode = t->disconnected ? " OFFLINE " : (t->is_p2p ? " P2P " : " DERP ");
+    const char *mode = t->disconnected ? " OFFLINE " : (t->is_tcp ? " TCP " : t->is_p2p ? " P2P " : " DERP ");
     size_t mlen = strlen(mode);
     if (used + 1u + mlen <= maxc) {
         if (t->use_color) sb_str(buf, cap, len, "\033[0;36m");
         sb_str(buf, cap, len, sep);
-        if (t->use_color) sb_str(buf, cap, len, t->disconnected ? "\033[1;31m" : (t->is_p2p ? "\033[1;32m" : "\033[33m"));
+        if (t->use_color) sb_str(buf, cap, len, t->disconnected ? "\033[1;31m" : (t->is_tcp || t->is_p2p ? "\033[1;32m" : "\033[33m"));
         sb_append(buf, cap, len, mode, mlen);
         used += 1u + mlen;
     }

@@ -7,6 +7,7 @@
 #include "e2ee.h"
 #include "relay_map.h"
 #include "relay_mux.h"
+#include "relay_tcp.h"
 #include "relay_tls.h"
 #include "secret.h"
 #include "session.h"
@@ -71,6 +72,7 @@ typedef struct {
     size_t chan_count;
     uint8_t peer_pub[32];
     int has_peer_pub;
+    int need_admit; /* direct TCP: must prove it holds the invite before AUTH */
     int is_p2p;
     uint32_t sent_cand_gen;
 } conn_t;
@@ -87,7 +89,8 @@ typedef struct {
     uint8_t auth_key[32];
     uint8_t auth_tag[32];
     auth_fail_t auth_peers[TC_AUTH_TRACK_MAX];
-    tc_relay_mux *mux;
+    const uint8_t *admission_secret;
+    tc_relay_mux *mux; /* NULL for direct TCP */
     conn_t clients[TC_MAX_CLIENTS];
 } server_t;
 
@@ -345,6 +348,21 @@ static int srv_handle_frame(server_t *srv, conn_t *c, uint8_t type, const uint8_
             if (queue_frame(c, 'E', (const uint8_t *)"error", 5u)) (void)flush_write(c, now);
             return 0;
         }
+        if (c->need_admit) {
+            /* The relay path MACs every packet with the admission secret; here anyone can connect. */
+            uint8_t want[32];
+            int ok = type == 'T' && len == sizeof(want) &&
+                     tc_relay_tls_admit_proof(c->ssl, srv->admission_secret, want) == 0 &&
+                     CRYPTO_memcmp(want, p, sizeof(want)) == 0;
+            OPENSSL_cleanse(want, sizeof(want));
+            if (!ok) {
+                srv_record_auth_fail(srv, c->peer_pub, now);
+                if (queue_frame(c, 'E', (const uint8_t *)"error", 5u)) (void)flush_write(c, now);
+                return 0;
+            }
+            c->need_admit = 0;
+            return 1;
+        }
         if (type != 'A' || len < 2u + TC_PREKEY_BUNDLE_LEN) {
             srv_record_auth_fail(srv, c->peer_pub, now);
             if (queue_frame(c, 'E', (const uint8_t *)"error", 5u)) (void)flush_write(c, now);
@@ -535,7 +553,20 @@ static void srv_read(server_t *srv, conn_t *c) {
     }
 }
 
-static int run_server_loop(server_t *srv, SSL_CTX *ctx, tc_relay_mux *mux) {
+/* Strangers can reach a TCP port, so stalled handshakes must not lock out invited peers. */
+static size_t srv_evict_unauthed(server_t *srv) {
+    size_t slot = TC_MAX_CLIENTS;
+    for (size_t i = 0; i < TC_MAX_CLIENTS; i++) {
+        conn_t *c = &srv->clients[i];
+        if ((c->state == ST_HS || c->state == ST_AUTH) &&
+            (slot == TC_MAX_CLIENTS || c->deadline < srv->clients[slot].deadline)) slot = i;
+    }
+    if (slot < TC_MAX_CLIENTS) conn_close(&srv->clients[slot]);
+    return slot;
+}
+
+/* Serves relay connections from mux, or direct TCP connections from lfd when mux is NULL. */
+static int run_server_loop(server_t *srv, SSL_CTX *ctx, tc_relay_mux *mux, int lfd) {
     int status = 0;
     srv->mux = mux;
     while (!g_stop) {
@@ -556,13 +587,20 @@ static int run_server_loop(server_t *srv, SSL_CTX *ctx, tc_relay_mux *mux) {
         for (size_t acc = 0; acc < TC_MAX_CLIENTS; acc++) {
             int cfd = -1;
             uint8_t peer_pub[32];
-            int ar = tc_relay_mux_accept(mux, &cfd, peer_pub, 0);
-            if (ar < 0) { status = 1; break; }
-            if (ar != 0 || cfd < 0) break;
+            if (mux) {
+                int ar = tc_relay_mux_accept(mux, &cfd, peer_pub, 0);
+                if (ar < 0) { status = 1; break; }
+                if (ar != 0) break;
+            } else {
+                cfd = tc_tcp_accept(lfd, peer_pub);
+            }
+            if (cfd < 0) break;
+            if (!mux && !srv_auth_allowed(srv, peer_pub, now)) { close(cfd); continue; }
             size_t slot = TC_MAX_CLIENTS;
             for (size_t i = 0; i < TC_MAX_CLIENTS; i++) {
                 if (srv->clients[i].state == ST_FREE) { slot = i; break; }
             }
+            if (!mux && slot == TC_MAX_CLIENTS) slot = srv_evict_unauthed(srv);
             uint8_t *wb = (slot < TC_MAX_CLIENTS) ? malloc(TC_SRV_WBUF_CAP) : NULL;
             SSL *ssl = wb ? SSL_new(ctx) : NULL;
             if (!ssl || set_nonblock(cfd) != 0 || SSL_set_fd(ssl, cfd) != 1) {
@@ -573,6 +611,7 @@ static int run_server_loop(server_t *srv, SSL_CTX *ctx, tc_relay_mux *mux) {
                 c->fd = cfd; c->ssl = ssl; c->wbuf = wb; c->wcap = TC_SRV_WBUF_CAP;
                 c->state = ST_HS; c->r_ev = POLLIN; c->deadline = now + TC_HS_TIMEOUT_MS;
                 c->has_peer_pub = 1;
+                c->need_admit = (mux == NULL);
                 memcpy(c->peer_pub, peer_pub, 32u);
             }
         }
@@ -581,7 +620,7 @@ static int run_server_loop(server_t *srv, SSL_CTX *ctx, tc_relay_mux *mux) {
         for (size_t k = 0; k < nfds; k++) {
             conn_t *c = &srv->clients[map[k]];
             if (c->state == ST_FREE) continue;
-            short re = (pr > 0) ? pfds[k].revents : 0;
+            short re = (pr > 0 && pfds[k].fd == c->fd) ? pfds[k].revents : 0;
             if ((re & (POLLERR | POLLHUP | POLLNVAL)) && !(re & (POLLIN | POLLOUT))) {
                 srv_drop_client(srv, c); continue;
             }
@@ -607,11 +646,11 @@ static int run_server_loop(server_t *srv, SSL_CTX *ctx, tc_relay_mux *mux) {
 
         uint8_t local_cands[TC_P2P_MAX_CAND_PAYLOAD];
         uint32_t cand_gen = 0;
-        size_t local_clen = tc_relay_mux_local_cands(mux, local_cands, &cand_gen);
+        size_t local_clen = mux ? tc_relay_mux_local_cands(mux, local_cands, &cand_gen) : 0u;
 
         for (size_t i = 0; i < TC_MAX_CLIENTS; i++) {
             conn_t *c = &srv->clients[i];
-            if (c->state == ST_ACTIVE && c->has_peer_pub) {
+            if (mux && c->state == ST_ACTIVE && c->has_peer_pub) {
                 int p2p = tc_relay_mux_peer_status(mux, c->peer_pub);
                 if (p2p != c->is_p2p) {
                     c->is_p2p = p2p;
@@ -654,6 +693,7 @@ static int client_dial_once(const client_conn_cfg *cfg, SSL_CTX *ctx,
                             const tc_local_identity *local_id,
                             int accept_timeout_ms,
                             conn_t *c_out, tc_relay_mux **mux_out) {
+    int direct = (cfg->invite->flags & TC_INVITE_FLAG_TCP) != 0;
     tc_relay_endpoint ep;
     char port[6];
     tc_derp *derp = NULL;
@@ -664,26 +704,33 @@ static int client_dial_once(const client_conn_cfg *cfg, SSL_CTX *ctx,
     c_out->fd = -1;
     *mux_out = NULL;
 
-    if (tc_relay_map_https(cfg->map, cfg->ca, cfg->invite->region, &ep) != 0) return -1;
-    (void)snprintf(port, sizeof(port), "%u", (unsigned)ep.port);
-    if (tc_derp_open(&derp, ep.host, port, cfg->ca) != 0) return -1;
-    if (tc_relay_mux_start(&mux, derp, cfg->invite, &ep, 0, cfg->relay_only, cfg->p2p_lan) != 0) {
-        tc_derp_close(derp);
-        return -1;
-    }
-    derp = NULL;
-    int acc_rc = 1;
-    int64_t acc_dl = now_ms() + accept_timeout_ms;
-    while (!g_stop) {
-        int64_t rem = acc_dl - now_ms();
-        if (rem <= 0) break;
-        int step = rem > 200 ? 200 : (int)rem;
-        acc_rc = tc_relay_mux_accept(mux, &fd, NULL, step);
-        if (acc_rc <= 0) break;
-    }
-    if (acc_rc != 0 || fd < 0) {
-        tc_relay_mux_stop(mux);
-        return -1;
+    if (direct) {
+        char host[TC_TCP_HOST_MAX];
+        if (tc_invite_get_tcp_host(cfg->invite, host) != 0) return -1;
+        fd = tc_tcp_dial(host, cfg->invite->region, accept_timeout_ms, &g_stop);
+        if (fd < 0) return -1;
+    } else {
+        if (tc_relay_map_https(cfg->map, cfg->ca, cfg->invite->region, &ep) != 0) return -1;
+        (void)snprintf(port, sizeof(port), "%u", (unsigned)ep.port);
+        if (tc_derp_open(&derp, ep.host, port, cfg->ca) != 0) return -1;
+        if (tc_relay_mux_start(&mux, derp, cfg->invite, &ep, 0, cfg->relay_only, cfg->p2p_lan) != 0) {
+            tc_derp_close(derp);
+            return -1;
+        }
+        derp = NULL;
+        int acc_rc = 1;
+        int64_t acc_dl = now_ms() + accept_timeout_ms;
+        while (!g_stop) {
+            int64_t rem = acc_dl - now_ms();
+            if (rem <= 0) break;
+            int step = rem > 200 ? 200 : (int)rem;
+            acc_rc = tc_relay_mux_accept(mux, &fd, NULL, step);
+            if (acc_rc <= 0) break;
+        }
+        if (acc_rc != 0 || fd < 0) {
+            tc_relay_mux_stop(mux);
+            return -1;
+        }
     }
     if (set_nonblock(fd) != 0) {
         close(fd);
@@ -723,6 +770,16 @@ static int client_dial_once(const client_conn_cfg *cfg, SSL_CTX *ctx,
         conn_close(c_out);
         tc_relay_mux_stop(mux);
         return -1;
+    }
+
+    if (direct) {
+        uint8_t proof[32];
+        if (tc_relay_tls_admit_proof(c_out->ssl, cfg->invite->admission_secret, proof) != 0) {
+            conn_close(c_out);
+            return -1;
+        }
+        (void)queue_frame(c_out, 'T', proof, sizeof(proof));
+        OPENSSL_cleanse(proof, sizeof(proof));
     }
 
     /* Send 'A' AUTH frame: pass_len(2) || password || prekey_bundle(1312) — NO nickname! */
@@ -777,7 +834,13 @@ static int run_client_session(const client_conn_cfg *cfg, SSL_CTX *ctx, const ch
     c.fd = -1;
 
     if (client_dial_once(cfg, ctx, join_pw, join_len, local_id, 20000, &c, &mux) != 0) {
-        fprintf(stderr, "invite host was not found or TLS verification failed\n");
+        char host[TC_TCP_HOST_MAX], addr[TC_TCP_HOST_MAX + 9u];
+        if ((cfg->invite->flags & TC_INVITE_FLAG_TCP) && tc_invite_get_tcp_host(cfg->invite, host) == 0) {
+            tc_format_tcp_addr(host, cfg->invite->region, addr, sizeof(addr));
+            fprintf(stderr, "no verified connection to %s (is the host running, and is that TCP port open and forwarded to it?)\n", addr);
+        } else {
+            fprintf(stderr, "invite host was not found or TLS verification failed\n");
+        }
         SSL_CTX_free(ctx);
         return 1;
     }
@@ -939,6 +1002,7 @@ static int run_client_session(const client_conn_cfg *cfg, SSL_CTX *ctx, const ch
                                     ever_authed = 1;
                                     save_client_session_after_auth(cfg, nick, room_key, bare_invite);
                                     tc_ui_init(ui, nick, p, local_id, trusted, room_key, bare_invite, client_send_frame_cb, &c, gui_mode);
+                                    if (cfg->invite->flags & TC_INVITE_FLAG_TCP) { ui->is_tcp = 1; tc_ui_resize(ui); }
 #ifdef TC_GUI
                                     if (gui_mode) tc_gui_attach(g_gui, ui);
 #endif
@@ -981,7 +1045,8 @@ static int run_client_session(const client_conn_cfg *cfg, SSL_CTX *ctx, const ch
                                         }
                                         tc_ui_print_sys(ui, msg);
                                     } else {
-                                        fprintf(stderr, "invite host verified via DERP; hybrid TLS ready\n");
+                                        fprintf(stderr, "invite host verified via %s; hybrid TLS ready\n",
+                                                (cfg->invite->flags & TC_INVITE_FLAG_TCP) ? "direct TCP" : "DERP");
                                     }
                                     /* On a TTY, opening start_channel already showed the invite. */
                                     if ((ui->active ? !cfg->start_channel : generated_room_key) && ui->share_invite[0]) {
@@ -1115,12 +1180,13 @@ typedef struct {
     char channel[TC_CHAN_NAME_MAX + 1u];
     const char *channel_password_file;
     uint16_t region;
+    char tcp_host[TC_TCP_HOST_MAX]; /* host --tcp: region holds the port */
     int relay_only;
     int p2p_lan;
     int no_save;
     int require_password;
     int persistent;
-    int set_map, set_ca, set_nick, set_identity, set_trusted, set_relay_only, set_p2p_lan;
+    int set_region, set_map, set_ca, set_nick, set_identity, set_trusted, set_relay_only, set_p2p_lan;
 } cli_opts;
 
 static int read_hidden_ex(const char *prompt, uint8_t *out, size_t cap, size_t *n, int is_invite) {
@@ -1424,6 +1490,7 @@ static int cli_opts_parse(cli_opts *o, int argc, char **argv, int host) {
     memset(o, 0, sizeof(*o));
     o->map = TC_RELAY_MAP_URL;
     o->region = 301;
+    uint16_t tcp_port = 0;
     for (int i = 2; i < argc; i++) {
         const char *a = argv[i];
         if (strcmp(a, "--relay-only") == 0) { o->relay_only = 1; o->set_relay_only = 1; continue; }
@@ -1436,7 +1503,17 @@ static int cli_opts_parse(cli_opts *o, int argc, char **argv, int host) {
         if (strcmp(a, "--relay-map") == 0) { o->map = v; o->set_map = 1; }
         else if (strcmp(a, "--relay-ca-file") == 0) { o->ca = v; o->set_ca = 1; }
         else if (strcmp(a, "--password-file") == 0) o->password_file = v;
-        else if (host && strcmp(a, "--region") == 0) { if (parse_u16(v, &o->region) != 0) return -1; }
+        else if (host && strcmp(a, "--region") == 0) { if (parse_u16(v, &o->region) != 0) return -1; o->set_region = 1; }
+        else if (host && strcmp(a, "--tcp") == 0) {
+            tc_relay_invite check;
+            if (tc_tcp_split(v, o->tcp_host, sizeof(o->tcp_host), &tcp_port) != 0 ||
+                tc_invite_set_tcp_host(&check, o->tcp_host) != 0) {
+                fprintf(stderr, "invalid --tcp (use address:port, for example 203.0.113.5:4040, [2001:db8::5]:4040, or a DNS name of at most 32 characters)\n");
+                return -1;
+            }
+            /* One spelling per address, so a saved server matches on restart. */
+            (void)tc_invite_get_tcp_host(&check, o->tcp_host);
+        }
         else if (host && strcmp(a, "--state-file") == 0) o->state_file = v;
         else if (!host && strcmp(a, "--nick") == 0) { o->nick = v; o->set_nick = 1; }
         else if (!host && strcmp(a, "--invite-file") == 0) o->invite_file = v;
@@ -1452,6 +1529,13 @@ static int cli_opts_parse(cli_opts *o, int argc, char **argv, int host) {
             }
         }
         else return -1;
+    }
+    if (o->tcp_host[0]) {
+        if (o->set_region || o->set_map || o->set_ca || o->set_relay_only || o->set_p2p_lan) {
+            fprintf(stderr, "--tcp does not use a relay and cannot be combined with relay or P2P options\n");
+            return -1;
+        }
+        o->region = tcp_port;
     }
     if (!host && o->nick && !tc_valid_nick(o->nick, strlen(o->nick))) return -1;
     return 0;
@@ -1483,6 +1567,28 @@ static void sleep_interruptible_ms(int64_t ms) {
         int wait = rem > 100 ? 100 : (int)rem;
         (void)poll(NULL, 0, wait);
     }
+}
+
+/* Saves a new server's state (if any), then prints its invite to stdout. */
+static int publish_invite(const tc_relay_invite *invite, const char *state_path,
+                          tc_saved_host_state **pending, int persistent) {
+    char token[TC_RELAY_INVITE_CHARS + 1];
+    if (tc_invite_encode(invite, (uint64_t)time(NULL), token) != 0) return -1;
+    if (*pending && state_path[0]) {
+        int save_rc = tc_save_host_state(state_path, *pending);
+        tc_saved_host_state_clear(*pending);
+        free(*pending);
+        *pending = NULL;
+        if (save_rc != 0 && persistent) {
+            fprintf(stderr, "could not save persistent --state-file\n");
+            OPENSSL_cleanse(token, sizeof(token));
+            return -1;
+        }
+    }
+    puts(token);
+    fflush(stdout);
+    OPENSSL_cleanse(token, sizeof(token));
+    return 0;
 }
 
 static int run_relay_cli(int argc, char **argv, int host) {
@@ -1577,6 +1683,24 @@ static int run_relay_cli(int argc, char **argv, int host) {
                                                  entries, TC_MAX_SAVED_SESSIONS);
                 }
             }
+            if (entries && o.tcp_host[0]) {
+                /* --tcp only resumes servers with that same address, because it is part of the invite. */
+                size_t kept = 0;
+                for (size_t i = 0; i < ecount; i++) {
+                    if (strcmp(entries[i].state.tcp_host, o.tcp_host) == 0 && entries[i].state.region == o.region) {
+                        if (kept != i) entries[kept] = entries[i];
+                        kept++;
+                    }
+                }
+                if (state_path[0] && kept < ecount) {
+                    fprintf(stderr, "--state-file holds a server with a different address; use a new path for this --tcp address\n");
+                    tc_saved_host_entry_clear(&entries[0]);
+                    free(entries);
+                    goto finish;
+                }
+                for (size_t i = kept; i < ecount; i++) tc_saved_host_entry_clear(&entries[i]);
+                ecount = kept;
+            }
             if (o.persistent && (ecount == 0 || !entries[0].state.persistent)) {
                 /* Never replace an unusable persistent identity with a new invite. */
                 struct stat st;
@@ -1634,6 +1758,7 @@ static int run_relay_cli(int argc, char **argv, int host) {
                             host_require_password = 1;
                         }
                         if (saved->persistent) invite.flags |= TC_INVITE_FLAG_PERSISTENT;
+                        (void)snprintf(o.tcp_host, sizeof(o.tcp_host), "%s", saved->tcp_host);
                         ctx = lctx;
                         if (!o.set_map && saved->relay_map[0]) (void)snprintf(map_buf, sizeof(map_buf), "%s", saved->relay_map);
                         if (!o.set_ca && saved->relay_ca[0]) (void)snprintf(ca_buf, sizeof(ca_buf), "%s", saved->relay_ca);
@@ -1646,8 +1771,8 @@ static int run_relay_cli(int argc, char **argv, int host) {
                         char tag[9], exp_str[32];
                         tc_room_tag_from_pin(invite.host_cert_pin, tag);
                         tc_format_expiry(invite.expires, (uint64_t)now, exp_str, sizeof(exp_str));
-                        fprintf(stderr, "resuming saved host session (server %s, region %u, %s)\n",
-                                tag, (unsigned)invite.region, exp_str);
+                        fprintf(stderr, "resuming saved host session (server %s, %s %u, %s)\n",
+                                tag, o.tcp_host[0] ? "TCP port" : "region", (unsigned)invite.region, exp_str);
                     }
                 }
             }
@@ -1673,6 +1798,7 @@ static int run_relay_cli(int argc, char **argv, int host) {
             }
             if (ctx && state_path[0]) {
                 hs->region = invite.region;
+                (void)snprintf(hs->tcp_host, sizeof(hs->tcp_host), "%s", o.tcp_host);
                 hs->expires = invite.expires;
                 hs->persistent = o.persistent;
                 memcpy(hs->admission_secret, invite.admission_secret, 32u);
@@ -1862,6 +1988,26 @@ static int run_relay_cli(int argc, char **argv, int host) {
             OPENSSL_cleanse(join_pw, sizeof(join_pw));
         }
 
+        if (o.tcp_host[0]) {
+            char addr[TC_TCP_HOST_MAX + 9u];
+            int all = 0;
+            invite.flags |= TC_INVITE_FLAG_TCP;
+            if (tc_invite_set_tcp_host(&invite, o.tcp_host) != 0) goto finish;
+            tc_format_tcp_addr(o.tcp_host, invite.region, addr, sizeof(addr));
+            int lfd = tc_tcp_listen(o.tcp_host, invite.region, &all);
+            if (lfd < 0) {
+                fprintf(stderr, "could not listen on TCP port %u: %s\n", (unsigned)invite.region, strerror(errno));
+                goto finish;
+            }
+            fprintf(stderr, "direct TCP: listening on port %u (%s); peers will connect to %s\n",
+                    (unsigned)invite.region, all ? "all interfaces" : "that address only", addr);
+            srv.admission_secret = invite.admission_secret;
+            if (publish_invite(&invite, state_path, &pending_host_state, o.persistent) == 0)
+                rc = run_server_loop(&srv, ctx, NULL, lfd);
+            close(lfd);
+            goto finish;
+        }
+
         int printed_invite = 0;
         int64_t backoff_ms = 500;
         while (!g_stop) {
@@ -1879,25 +2025,13 @@ static int run_relay_cli(int argc, char **argv, int host) {
                         backoff_ms = 500;
                         if (!printed_invite) {
                             fprintf(stderr, "DERP relay region %u at %s\n", (unsigned)invite.region, ep.host);
-                            if (tc_invite_encode(&invite, (uint64_t)time(NULL), token) != 0) goto finish;
-                            if (pending_host_state && state_path[0]) {
-                                int save_rc = tc_save_host_state(state_path, pending_host_state);
-                                tc_saved_host_state_clear(pending_host_state);
-                                free(pending_host_state);
-                                pending_host_state = NULL;
-                                if (save_rc != 0 && o.persistent) {
-                                    fprintf(stderr, "could not save persistent --state-file\n");
-                                    goto finish;
-                                }
-                            }
-                            puts(token); fflush(stdout);
-                            OPENSSL_cleanse(token, sizeof(token));
+                            if (publish_invite(&invite, state_path, &pending_host_state, o.persistent) != 0) goto finish;
                             printed_invite = 1;
                         } else {
                             fprintf(stderr, "DERP reconnected region %u at %s (same tc4. invite active)\n",
                                     (unsigned)invite.region, ep.host);
                         }
-                        int s_rc = run_server_loop(&srv, ctx, mux);
+                        int s_rc = run_server_loop(&srv, ctx, mux, -1);
                         tc_relay_mux_stop(mux);
                         mux = NULL;
                         if (g_stop || s_rc == 0) { rc = 0; break; }
@@ -2018,7 +2152,7 @@ int main(int argc, char **argv) {
 #endif
 
     fprintf(stderr, "Usage:\n"
-                    "  secure-pq-chat-c host [--require-password] [--password-file path] [--region id] [--state-file path] [--persistent] [--no-save] [--relay-only] [--p2p-lan]\n"
+                    "  secure-pq-chat-c host [--require-password] [--password-file path] [--region id | --tcp address:port] [--state-file path] [--persistent] [--no-save] [--relay-only] [--p2p-lan]\n"
                     "  secure-pq-chat-c join --nick <name> [--channel name] [--channel-password-file path] [--invite-file path] [--password-file path] [--session-file path] [--no-save] [--identity-file path] [--trusted-peers path] [--relay-only] [--p2p-lan]\n"
                     "  secure-pq-chat-c keygen-id <path>\n"
 #ifdef TC_GUI
