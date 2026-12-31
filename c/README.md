@@ -28,6 +28,7 @@ make gui   # -> secure-pq-chat-gui (terminal commands still work: secure-pq-chat
 
 ```sh
 ./secure-pq-chat-c host
+./secure-pq-chat-c host --tcp 192.168.1.20:4040   # plain TCP, no relay
 ./secure-pq-chat-c join --nick bob
 ./secure-pq-chat-c keygen-id bob.id
 ./secure-pq-chat-gui [--scale 2] [join options]

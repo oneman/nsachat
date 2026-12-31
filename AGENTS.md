@@ -37,6 +37,9 @@ python3 c/test.py ./c/secure-pq-chat-c "$(brew --prefix openssl@3)/bin/openssl"
 # Optional GUI must also stay warning-free when libxcb is available
 make -C c gui OPENSSL_PREFIX="$(brew --prefix openssl@3)" SODIUM_PREFIX="$(brew --prefix libsodium)" JSONC_PREFIX="$(brew --prefix json-c)"
 
+# Direct TCP mode (loopback, no relay)
+python3 tests/tcp_direct.py ./c/secure-pq-chat-c
+
 # Multi-peer relay matrix (loopback DERP v2 test relay)
 make -C c derp-fixture OPENSSL_PREFIX="$(brew --prefix openssl@3)" SODIUM_PREFIX="$(brew --prefix libsodium)" JSONC_PREFIX="$(brew --prefix json-c)"
 OPENSSL="$(brew --prefix openssl@3)/bin/openssl" python3 tests/relay_matrix.py ./c/derp-fixture ./c/secure-pq-chat-c ./c/secure-pq-chat-c

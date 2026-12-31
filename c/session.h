@@ -23,7 +23,8 @@ typedef struct {
 } tc_saved_client_session;
 
 typedef struct {
-    uint16_t region;
+    uint16_t region; /* TCP port when tcp_host is set */
+    char tcp_host[TC_TCP_HOST_MAX]; /* direct TCP address, or empty for the relay */
     uint64_t expires; /* 0 when persistent */
     int persistent;
     uint8_t admission_secret[32];

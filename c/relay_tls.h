@@ -13,4 +13,6 @@ SSL_CTX *tc_relay_tls_host_load(const uint8_t ed_seed[32],
 SSL_CTX *tc_relay_tls_join(const uint8_t pin[32]);
 int tc_relay_tls_is_hybrid(SSL *ssl);
 int tc_relay_tls_export_p2p_key(SSL *ssl, uint8_t out[32]);
+/* Direct TCP: proves possession of the invite's admission secret, bound to this TLS session. */
+int tc_relay_tls_admit_proof(SSL *ssl, const uint8_t admission_secret[32], uint8_t out[32]);
 #endif

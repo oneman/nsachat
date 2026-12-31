@@ -360,7 +360,8 @@ int tc_load_client_session(const char *path, uint64_t now,
 int tc_save_host_state(const char *path, const tc_saved_host_state *h) {
     if (!path || !*path || !h || h->region == 0 || h->tls_cert_der_len == 0 ||
         h->tls_cert_der_len > TC_HOST_CERT_DER_MAX) return -1;
-    if (!valid_single_line(h->relay_map) || !valid_single_line(h->relay_ca)) return -1;
+    if (!valid_single_line(h->relay_map) || !valid_single_line(h->relay_ca) ||
+        !valid_single_line(h->tcp_host)) return -1;
 
     char adm_hex[65], derp_hex[65], seed_hex[65];
     char *cert_hex = malloc(h->tls_cert_der_len * 2u + 1u);
@@ -381,8 +382,8 @@ int tc_save_host_state(const char *path, const tc_saved_host_state *h) {
         if (now > 0) saved_at = (uint64_t)now;
     }
     int n = snprintf(buf, 16384u,
-                     "v=1\nregion=%u\nexpires=%llu\npersistent=%d\nadmission_secret=%s\nderp_priv=%s\ntls_ed25519_seed=%s\ntls_cert_der=%s\nrelay_map=%s\nrelay_ca=%s\nrelay_only=%d\np2p_lan=%d\nrequire_pw=%d\nsaved_at=%llu\n",
-                     (unsigned)h->region, (unsigned long long)h->expires, h->persistent ? 1 : 0,
+                     "v=1\nregion=%u\ntcp_host=%s\nexpires=%llu\npersistent=%d\nadmission_secret=%s\nderp_priv=%s\ntls_ed25519_seed=%s\ntls_cert_der=%s\nrelay_map=%s\nrelay_ca=%s\nrelay_only=%d\np2p_lan=%d\nrequire_pw=%d\nsaved_at=%llu\n",
+                     (unsigned)h->region, h->tcp_host, (unsigned long long)h->expires, h->persistent ? 1 : 0,
                      adm_hex, derp_hex, seed_hex, cert_hex,
                      h->relay_map, h->relay_ca,
                      h->relay_only ? 1 : 0, h->p2p_lan ? 1 : 0,
@@ -453,6 +454,10 @@ int tc_load_host_state(const char *path, uint64_t now, tc_saved_host_state *out)
             } else {
                 field_err = 1;
             }
+        } else if (klen == 8u && memcmp(line, "tcp_host", 8u) == 0 && vlen > 0) {
+            tc_relay_invite check;
+            if (copy_field(out->tcp_host, sizeof(out->tcp_host), vbuf, vlen) != 0 ||
+                tc_invite_set_tcp_host(&check, out->tcp_host) != 0) field_err = 1;
         } else if (klen == 7u && memcmp(line, "expires", 7u) == 0) {
             if (vlen > 0 && vbuf[0] >= '0' && vbuf[0] <= '9') {
                 char *ep = NULL;
@@ -656,6 +661,13 @@ size_t tc_list_host_states(const char *dir, const char *legacy_file, uint64_t no
     return count;
 }
 
+static void format_route(const char *tcp_host, uint16_t region, char *out, size_t cap) {
+    if (!tcp_host[0]) { (void)snprintf(out, cap, "region=%u", (unsigned)region); return; }
+    char addr[TC_TCP_HOST_MAX + 9u];
+    tc_format_tcp_addr(tcp_host, region, addr, sizeof(addr));
+    (void)snprintf(out, cap, "tcp=%s", addr);
+}
+
 void tc_format_client_session_line(const tc_saved_client_entry *e, uint64_t now, char *out, size_t out_cap) {
     if (!e || !out || out_cap == 0) return;
     char tag[9], exp_str[32];
@@ -664,8 +676,11 @@ void tc_format_client_session_line(const tc_saved_client_entry *e, uint64_t now,
     const char *mode = e->has_room_key
         ? ((e->inv.flags & TC_INVITE_FLAG_PASSWORD) ? "server-key, password" : "server-key")
         : ((e->inv.flags & TC_INVITE_FLAG_PASSWORD) ? "manual /verify, password" : "manual /verify");
-    (void)snprintf(out, out_cap, "server %s | nick=%s | region=%u | %s | %s",
-                   tag, e->session.nick, (unsigned)e->inv.region, mode, exp_str);
+    char tcp_host[TC_TCP_HOST_MAX] = {0}, route[72];
+    if (e->inv.flags & TC_INVITE_FLAG_TCP) (void)tc_invite_get_tcp_host(&e->inv, tcp_host);
+    format_route(tcp_host, e->inv.region, route, sizeof(route));
+    (void)snprintf(out, out_cap, "server %s | nick=%s | %s | %s | %s",
+                   tag, e->session.nick, route, mode, exp_str);
 }
 
 void tc_format_host_session_line(const tc_saved_host_entry *e, uint64_t now, char *out, size_t out_cap) {
@@ -674,6 +689,7 @@ void tc_format_host_session_line(const tc_saved_host_entry *e, uint64_t now, cha
     tc_room_tag_from_pin(e->pin, tag);
     tc_format_expiry(e->state.expires, now, exp_str, sizeof(exp_str));
     const char *pw_str = e->state.require_password ? "password" : "no password";
-    (void)snprintf(out, out_cap, "server %s | region=%u | %s | %s",
-                   tag, (unsigned)e->state.region, pw_str, exp_str);
+    char route[72];
+    format_route(e->state.tcp_host, e->state.region, route, sizeof(route));
+    (void)snprintf(out, out_cap, "server %s | %s | %s | %s", tag, route, pw_str, exp_str);
 }

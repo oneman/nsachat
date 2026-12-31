@@ -1,6 +1,6 @@
 # secure-pq-chat (Tailcat v4)
 
-Minimal, auditable **post-quantum peer-to-peer terminal chat** implemented in standalone **native C17**. No accounts, no central control plane, no disk history, and no open firewall ports.
+Minimal, auditable **post-quantum peer-to-peer terminal chat** implemented in standalone **native C17**. No accounts, no central control plane, no disk history, and no open firewall ports (or, if you prefer, [plain TCP with no relay at all](#direct-tcp-server-no-relay)).
 
 Originally forked from [tailscale/tailcat](https://github.com/tailscale/tailcat), `secure-pq-chat` v4 strips out legacy transports and host history in favor of a compact, blind-router architecture with **double-layer post-quantum encryption** for both **multi-party channels** and **direct messages**.
 
@@ -75,6 +75,21 @@ Use a dedicated private directory for the state file, because its parent directo
 - **Fails closed**: if the state file is unreadable, corrupt, or cannot be saved, the host exits instead of printing a different invite.
 - **Region**: the invite pins one relay region, so it stops working if that region is removed from the relay map.
 
+### Direct TCP Server (No Relay)
+
+By default the host and clients find each other through a public relay that speaks DERP, the relay protocol of Tailscale (a VPN product). To involve no third party at all, let clients connect straight to the host over TCP:
+
+```sh
+./c/secure-pq-chat-c host --tcp 203.0.113.5:4040     # the address clients can reach you at
+./c/secure-pq-chat-c join --nick alice               # unchanged: the invite says where to connect
+```
+
+- **Pick the address clients will use**: `127.0.0.1:4040` to try it on one computer, the host's LAN address (such as `192.168.1.20:4040`) for the same network, or its public address or DNS name (at most 32 characters) for the internet. Write IPv6 as `[2001:db8::5]:4040`.
+- **Open the port**: over the internet, a home router must forward that TCP port to the host computer, and its firewall must allow it. The relay does not need this; it is the price of having no middleman.
+- **Where it listens**: only on the given address if it belongs to the host computer, otherwise on every interface (startup says which).
+- **What stays the same**: the pinned post-quantum TLS, end-to-end encryption, server password, `--persistent`, saved sessions and automatic reconnects. Anyone can knock on an open port, so clients must first prove that they hold the invite, and repeated failures from one address are refused for a minute.
+- **What differs**: the invite contains the host's address, so it stops working if that address changes (use a DNS name to avoid this). The host computer sees each client's IP address, which the program never prints. Clients need a build that supports direct TCP; older builds reject the invite.
+
 ### Channel Passwords
 
 One invite (and optional server password) admits people to the **server**; channels live inside it. To keep a channel private from other server members, give it a password of 16-256 bytes:
@@ -140,6 +155,8 @@ make -C c gui            # needs libxcb (Debian/Ubuntu: libxcb1-dev); builds c/s
 ```text
 --require-password       Optional: require a server password in addition to the tc4. invite
 --password-file <path>   Optional 0600 file containing the server password (enables password)
+--tcp <address:port>     Direct TCP: listen on this port and put this address in the invite; uses no relay
+                         (cannot be combined with --region or the relay and P2P options below)
 --region <id>            Relay region ID from the trusted relay map (default: 301)
 --state-file <path>      Optional 0600 single-file override (default: multi-session ~/.config/secure-pq-chat/host-sessions/)
 --persistent             Never-expiring server: reuse the same tc4. invite on every start (requires --state-file)
@@ -179,6 +196,9 @@ Creates a `0600` 32-byte Ed25519 seed file at `<path>` (refuses to overwrite) an
 # Native C17 strict build & fail-closed checks
 make -C c OPENSSL_PREFIX="$(brew --prefix openssl@3)" SODIUM_PREFIX="$(brew --prefix libsodium)" JSONC_PREFIX="$(brew --prefix json-c)"
 python3 c/test.py ./c/secure-pq-chat-c "$(brew --prefix openssl@3)/bin/openssl"
+
+# Direct TCP mode (loopback)
+python3 tests/tcp_direct.py ./c/secure-pq-chat-c
 
 # Multi-peer relay matrix against a loopback DERP v2 test relay
 make -C c derp-fixture OPENSSL_PREFIX="$(brew --prefix openssl@3)" SODIUM_PREFIX="$(brew --prefix libsodium)" JSONC_PREFIX="$(brew --prefix json-c)"

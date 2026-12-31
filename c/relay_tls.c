@@ -4,6 +4,7 @@
 #include <openssl/crypto.h>
 #include <openssl/err.h>
 #include <openssl/evp.h>
+#include <openssl/hmac.h>
 #include <openssl/rand.h>
 #include <openssl/x509.h>
 #include <string.h>
@@ -157,3 +158,13 @@ int tc_relay_tls_export_p2p_key(SSL *ssl, uint8_t out[32]){
     return SSL_export_keying_material(ssl, out, 32, label, sizeof(label)-1u, NULL, 0, 0)==1 ? 0 : -1;
 }
 
+int tc_relay_tls_admit_proof(SSL *ssl, const uint8_t admission_secret[32], uint8_t out[32]){
+    static const char label[] = "EXPORTER-tailcat-v4-tcp-admit";
+    uint8_t ekm[32];
+    unsigned int n=0;
+    if(!ssl||!admission_secret||!out||!tc_relay_tls_is_hybrid(ssl))return -1;
+    int ok=SSL_export_keying_material(ssl, ekm, sizeof ekm, label, sizeof(label)-1u, NULL, 0, 0)==1&&
+           HMAC(EVP_sha256(), admission_secret, 32, ekm, sizeof ekm, out, &n)!=NULL&&n==32;
+    OPENSSL_cleanse(ekm,sizeof ekm);
+    return ok?0:-1;
+}

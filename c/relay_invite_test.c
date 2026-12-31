@@ -64,6 +64,26 @@ int main(void) {
     if(tc_invite_encode(&got, 1700000000, out) == 0) return 19;
     got.flags = 0; got.expires = 0;
     if(tc_invite_encode(&got, 1700000000, out) == 0) return 20;
+
+    /* Direct TCP flag (0x80): the address replaces host_key and must round-trip canonically */
+    const char *good[]={"203.0.113.5","2001:db8:1111:2222:3333:4444:5555:6666","chat.example.org","abcdefghijklmnopqrstuvwxyz.ab.de"};
+    const char *bad[]={"","-a.example","a b","a_b","a\n","1:2","fe80::1%eth0","abcdefghijklmnopqrstuvwxyz.abc.de"};
+    char th[TC_TCP_HOST_MAX];
+    for(size_t n=0;n<sizeof good/sizeof *good;n++){
+        tc_relay_invite t=pwi;
+        t.flags=TC_INVITE_FLAG_TCP|TC_INVITE_FLAG_PASSWORD; t.region=4040;
+        if(tc_invite_set_tcp_host(&t,good[n])!=0||tc_invite_encode(&t,1700000000,out)!=0) return 21;
+        if(tc_invite_parse(out,1700000000,&got)!=0||got.region!=4040||got.flags!=t.flags||
+           tc_invite_get_tcp_host(&got,th)!=0||strcmp(th,good[n])!=0) return 22;
+    }
+    for(size_t n=0;n<sizeof bad/sizeof *bad;n++)
+        if(tc_invite_set_tcp_host(&got,bad[n])==0||!sodium_is_zero(got.host_key,32)) return 23;
+    /* Bytes after the terminator, or a raw relay key, are not a TCP address */
+    tc_relay_invite junk=pwi;
+    junk.flags=TC_INVITE_FLAG_TCP;
+    if(tc_invite_encode(&junk,1700000000,out)==0) return 24;
+    if(tc_invite_set_tcp_host(&junk,"a.example")!=0) return 25;
+    junk.host_key[20]='x';
+    if(tc_invite_encode(&junk,1700000000,out)==0) return 26;
     return 0;
 }
-
